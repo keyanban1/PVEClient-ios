@@ -276,3 +276,40 @@ func TestProbeDoesNotWaitForTailscaleWhenLanSucceeds(t *testing.T) {
 		t.Fatalf("expected fast LAN probe without waiting for tsnet startup, took %v", elapsed)
 	}
 }
+
+func TestProbeCatchesTailscaleReadyDuringPhase1(t *testing.T) {
+	remoteLanSrv := newFakePVEServer(t)
+	defer remoteLanSrv.Close()
+
+	// tsnet starts as not-running, then becomes Running almost immediately while
+	// Phase 1 LAN probe is still timing out (simulating an unreachable LAN host).
+	tsDialer := &mockTSDialer{
+		running:  false,
+		starting: true,
+		dialFn: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, network, remoteLanSrv.Listener.Addr().String())
+		},
+	}
+
+	// Pick a non-routable TEST-NET address (192.0.2.1) so LAN probe waits rather than fast-refusing.
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		tsDialer.setRunning(true)
+	}()
+
+	r := NewRouter(tsDialer)
+	if err := r.Configure(TargetConfig{
+		ServerID:         "pve-phase1-race",
+		LanURL:           "https://192.0.2.1:8006",
+		RouteMode:        RouteAuto,
+		AllowInsecureTLS: true,
+	}); err != nil {
+		t.Fatalf("configure: %v", err)
+	}
+
+	st := r.Probe(context.Background())
+	if st.ActiveRoute != RouteTailscale {
+		t.Fatalf("expected Probe to re-probe Tailscale after it became Running during Phase 1, got %s (probes=%+v)", st.ActiveRoute, st.Probes)
+	}
+}

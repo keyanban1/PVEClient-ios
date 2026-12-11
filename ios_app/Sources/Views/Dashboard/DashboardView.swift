@@ -181,12 +181,21 @@ struct DashboardView: View {
                     }
                 } else {
                     VStack(spacing: 14) {
-                        if appState.isConnecting {
+                        if appState.isConnecting || appState.waitingForTailscale {
                             ProgressView()
-                            Text("正在探测最优链路并连接 Proxmox…")
+                            Text(appState.waitingForTailscale ? "正在等待内置 Tailscale 节点上线…" : "正在探测最优链路并连接 Proxmox…")
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
-                            if appState.tsStatus.started && !appState.tsStatus.isRunning && !appState.tsStatus.needsLogin {
+                            if appState.waitingForTailscale {
+                                Text("节点上线后将自动探测并加载集群数据")
+                                    .font(.caption)
+                                    .foregroundStyle(.purple)
+                                Button("立即重试") {
+                                    Task { await appState.connectActiveServer(forceProbe: true) }
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                            } else if appState.tsStatus.started && !appState.tsStatus.isRunning && !appState.tsStatus.needsLogin {
                                 Text("正在等待内置 Tailscale 节点上线…")
                                     .font(.caption)
                                     .foregroundStyle(.purple)

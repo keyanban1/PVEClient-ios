@@ -229,27 +229,32 @@ func (r *Router) Probe(ctx context.Context) RouteState {
 
 	chosen := pickReachable()
 
-	// Phase 2: If no route was reachable yet and embedded tsnet is actively starting
-	// (e.g. cold app launch off-LAN), wait for tsnet to reach Running and re-probe
-	// Tailscale instead of falling back to an unreachable LAN route.
-	if chosen == RouteNone && tsProbeURL != "" && (cfg.RouteMode == RouteAuto || cfg.RouteMode == RouteTailscale) {
-		if waiter, ok := r.tsDialer.(tsStartupWaiter); ok && waiter.IsStarting() {
+	// Phase 2: If no route was reachable yet and the Tailscale probe failed only because
+	// tsnet was not yet Running at the start of Phase 1 (e.g. cold app launch off-LAN),
+	// either probe immediately if tsnet finished booting during Phase 1, or wait up to
+	// tsStartupWaitTimeout for tsnet to reach Running and then probe Tailscale.
+	tsNotConnected := results[RouteTailscale].Error == "tailscale not connected"
+	if chosen == RouteNone && tsNotConnected && tsProbeURL != "" && (cfg.RouteMode == RouteAuto || cfg.RouteMode == RouteTailscale) && r.tsDialer != nil {
+		tsReady := false
+		if r.tsDialer.IsRunning() {
+			tsReady = true
+		} else if waiter, ok := r.tsDialer.(tsStartupWaiter); ok && waiter.IsStarting() {
 			waitCtx, cancel := context.WithTimeout(ctx, tsStartupWaitTimeout)
-			ready := waiter.WaitUntilRunning(waitCtx)
+			tsReady = waiter.WaitUntilRunning(waitCtx)
 			cancel()
-			if ready && ctx.Err() == nil {
-				pr := r.probeSingle(ctx, RouteTailscale, tsProbeURL, tsProbeTimeout)
-				// Allow one short retry if the first dial failed quickly while DERP/netstack was warming up.
-				if !pr.Reachable && pr.LatencyMs < 1500 && ctx.Err() == nil {
-					select {
-					case <-time.After(600 * time.Millisecond):
-						pr = r.probeSingle(ctx, RouteTailscale, tsProbeURL, tsProbeTimeout)
-					case <-ctx.Done():
-					}
+		}
+		if tsReady && ctx.Err() == nil {
+			pr := r.probeSingle(ctx, RouteTailscale, tsProbeURL, tsProbeTimeout)
+			// Allow one short retry if the first dial failed quickly while DERP/netstack was warming up.
+			if !pr.Reachable && pr.LatencyMs < 1500 && ctx.Err() == nil {
+				select {
+				case <-time.After(600 * time.Millisecond):
+					pr = r.probeSingle(ctx, RouteTailscale, tsProbeURL, tsProbeTimeout)
+				case <-ctx.Done():
 				}
-				results[RouteTailscale] = pr
-				chosen = pickReachable()
 			}
+			results[RouteTailscale] = pr
+			chosen = pickReachable()
 		}
 	}
 
