@@ -381,8 +381,75 @@ func (m *Manager) Status(ctx context.Context) Status {
 
 // IsRunning returns true if the embedded tsnet node is up and in Running state.
 func (m *Manager) IsRunning() bool {
-	st := m.Status(context.Background())
-	return st.Started && st.BackendState == "Running"
+	started, state := m.quickState(context.Background())
+	return started && state == "Running"
+}
+
+// IsStarting returns true when tsnet has been started and is actively booting up
+// (NoState / Starting) rather than Stopped, NeedsLogin, or already Running.
+func (m *Manager) IsStarting() bool {
+	started, state := m.quickState(context.Background())
+	if !started {
+		return false
+	}
+	return state == "Starting" || state == "NoState" || state == ""
+}
+
+// WaitUntilRunning blocks until the embedded tsnet node reaches Running state,
+// enters a terminal non-running state (Stopped / NeedsLogin / NeedsMachineAuth),
+// or ctx expires. Returns true if the node is Running.
+func (m *Manager) WaitUntilRunning(ctx context.Context) bool {
+	ticker := time.NewTicker(250 * time.Millisecond)
+	defer ticker.Stop()
+
+	for {
+		started, state := m.quickState(ctx)
+		if !started {
+			return false
+		}
+		switch state {
+		case "Running":
+			m.mu.RLock()
+			srv := m.srv
+			accept := m.acceptRoutes
+			applied := m.prefsApplied
+			m.mu.RUnlock()
+			if srv != nil && !applied {
+				m.applyRoutePrefs(ctx, srv, accept)
+			}
+			return true
+		case "Stopped", "NeedsLogin", "NeedsMachineAuth":
+			return false
+		}
+
+		select {
+		case <-ctx.Done():
+			return false
+		case <-ticker.C:
+		}
+	}
+}
+
+func (m *Manager) quickState(ctx context.Context) (bool, string) {
+	m.mu.RLock()
+	srv := m.srv
+	started := m.started
+	m.mu.RUnlock()
+
+	if !started || srv == nil {
+		return false, "Stopped"
+	}
+	lc, err := srv.LocalClient()
+	if err != nil {
+		return true, "Starting"
+	}
+	qCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	st, err := lc.Status(qCtx)
+	if err != nil {
+		return true, "Starting"
+	}
+	return true, st.BackendState
 }
 
 // DialContext dials a target over the Tailscale userspace network stack.

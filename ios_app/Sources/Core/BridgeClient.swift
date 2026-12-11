@@ -22,7 +22,7 @@ final class BridgeClient {
 
     init() {
         let cfg = URLSessionConfiguration.default
-        cfg.timeoutIntervalForRequest = 25
+        cfg.timeoutIntervalForRequest = 35
         cfg.timeoutIntervalForResource = 60
         self.session = URLSession(configuration: cfg)
     }

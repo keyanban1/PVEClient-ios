@@ -186,6 +186,11 @@ struct DashboardView: View {
                             Text("正在探测最优链路并连接 Proxmox…")
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
+                            if appState.tsStatus.started && !appState.tsStatus.isRunning && !appState.tsStatus.needsLogin {
+                                Text("正在等待内置 Tailscale 节点上线…")
+                                    .font(.caption)
+                                    .foregroundStyle(.purple)
+                            }
                         } else {
                             Image(systemName: "bolt.horizontal.circle")
                                 .font(.system(size: 40))

@@ -5,15 +5,60 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
+	"time"
 )
 
 type mockTSDialer struct {
-	running bool
-	dialFn  func(ctx context.Context, network, addr string) (net.Conn, error)
+	mu       sync.RWMutex
+	running  bool
+	starting bool
+	dialFn   func(ctx context.Context, network, addr string) (net.Conn, error)
 }
 
-func (m *mockTSDialer) IsRunning() bool { return m.running }
+func (m *mockTSDialer) IsRunning() bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.running
+}
+
+func (m *mockTSDialer) IsStarting() bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.starting && !m.running
+}
+
+func (m *mockTSDialer) WaitUntilRunning(ctx context.Context) bool {
+	ticker := time.NewTicker(20 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		m.mu.RLock()
+		run, start := m.running, m.starting
+		m.mu.RUnlock()
+		if run {
+			return true
+		}
+		if !start {
+			return false
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-ticker.C:
+		}
+	}
+}
+
+func (m *mockTSDialer) setRunning(v bool) {
+	m.mu.Lock()
+	m.running = v
+	if v {
+		m.starting = false
+	}
+	m.mu.Unlock()
+}
+
 func (m *mockTSDialer) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
 	if m.dialFn != nil {
 		return m.dialFn(ctx, network, addr)
@@ -160,5 +205,74 @@ func TestLanUrlFallbackOverTailscaleSubnetRouter(t *testing.T) {
 	st := r.Probe(context.Background())
 	if st.ActiveRoute != RouteTailscale {
 		t.Fatalf("expected LanURL to fall back over Tailscale subnet router, got %s (probes=%+v)", st.ActiveRoute, st.Probes)
+	}
+}
+
+func TestProbeWaitsForTailscaleStartupInAutoMode(t *testing.T) {
+	remoteLanSrv := newFakePVEServer(t)
+	defer remoteLanSrv.Close()
+
+	// Simulate cold app launch off-LAN: tsnet is actively Starting and becomes Running after 250ms.
+	tsDialer := &mockTSDialer{
+		running:  false,
+		starting: true,
+		dialFn: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, network, remoteLanSrv.Listener.Addr().String())
+		},
+	}
+
+	go func() {
+		time.Sleep(250 * time.Millisecond)
+		tsDialer.setRunning(true)
+	}()
+
+	r := NewRouter(tsDialer)
+	if err := r.Configure(TargetConfig{
+		ServerID:         "pve-cold-start",
+		LanURL:           "https://127.0.0.1:1", // unreachable directly
+		RouteMode:        RouteAuto,
+		AllowInsecureTLS: true,
+	}); err != nil {
+		t.Fatalf("configure: %v", err)
+	}
+
+	st := r.Probe(context.Background())
+	if st.ActiveRoute != RouteTailscale {
+		t.Fatalf("expected Probe to wait for tsnet startup and pick tailscale, got %s (probes=%+v)", st.ActiveRoute, st.Probes)
+	}
+	if !st.Probes[RouteTailscale].Reachable {
+		t.Fatalf("expected tailscale probe to be reachable after startup: %+v", st.Probes[RouteTailscale])
+	}
+}
+
+func TestProbeDoesNotWaitForTailscaleWhenLanSucceeds(t *testing.T) {
+	lanSrv := newFakePVEServer(t)
+	defer lanSrv.Close()
+
+	// tsnet is stuck in Starting forever, but LAN is reachable.
+	tsDialer := &mockTSDialer{
+		running:  false,
+		starting: true,
+	}
+
+	r := NewRouter(tsDialer)
+	if err := r.Configure(TargetConfig{
+		ServerID:         "pve-lan-fast",
+		LanURL:           lanSrv.URL,
+		RouteMode:        RouteAuto,
+		AllowInsecureTLS: true,
+	}); err != nil {
+		t.Fatalf("configure: %v", err)
+	}
+
+	start := time.Now()
+	st := r.Probe(context.Background())
+	elapsed := time.Since(start)
+	if st.ActiveRoute != RouteLAN {
+		t.Fatalf("expected LAN route immediately, got %s", st.ActiveRoute)
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("expected fast LAN probe without waiting for tsnet startup, took %v", elapsed)
 	}
 }

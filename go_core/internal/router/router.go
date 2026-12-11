@@ -152,6 +152,19 @@ func (r *Router) SetMode(mode RouteKind) (RouteState, error) {
 	return r.State(), nil
 }
 
+// tsStartupWaiter is optionally implemented by tsmanager.Manager so Probe() can
+// wait briefly when tsnet is actively booting on cold launch instead of failing
+// the Tailscale route immediately with "tailscale not connected".
+type tsStartupWaiter interface {
+	IsStarting() bool
+	WaitUntilRunning(ctx context.Context) bool
+}
+
+const (
+	tsStartupWaitTimeout = 10 * time.Second
+	tsProbeTimeout       = 6000 * time.Millisecond
+)
+
 // Probe concurrently tests configured endpoints and selects the best route according to
 // priority (LAN > Tailscale > Public) when in auto mode, or probes the locked route.
 func (r *Router) Probe(ctx context.Context) RouteState {
@@ -174,7 +187,7 @@ func (r *Router) Probe(ctx context.Context) RouteState {
 
 	candidates := []candidate{
 		{RouteLAN, cfg.LanURL, 1500 * time.Millisecond},
-		{RouteTailscale, tsProbeURL, 4500 * time.Millisecond},
+		{RouteTailscale, tsProbeURL, tsProbeTimeout},
 		{RoutePublic, cfg.PublicURL, 3500 * time.Millisecond},
 	}
 
@@ -200,6 +213,46 @@ func (r *Router) Probe(ctx context.Context) RouteState {
 	}
 	wg.Wait()
 
+	priority := []RouteKind{RouteLAN, RouteTailscale, RoutePublic}
+	if cfg.RouteMode != RouteAuto {
+		priority = []RouteKind{cfg.RouteMode}
+	}
+
+	pickReachable := func() RouteKind {
+		for _, kind := range priority {
+			if pr, ok := results[kind]; ok && pr.Reachable {
+				return kind
+			}
+		}
+		return RouteNone
+	}
+
+	chosen := pickReachable()
+
+	// Phase 2: If no route was reachable yet and embedded tsnet is actively starting
+	// (e.g. cold app launch off-LAN), wait for tsnet to reach Running and re-probe
+	// Tailscale instead of falling back to an unreachable LAN route.
+	if chosen == RouteNone && tsProbeURL != "" && (cfg.RouteMode == RouteAuto || cfg.RouteMode == RouteTailscale) {
+		if waiter, ok := r.tsDialer.(tsStartupWaiter); ok && waiter.IsStarting() {
+			waitCtx, cancel := context.WithTimeout(ctx, tsStartupWaitTimeout)
+			ready := waiter.WaitUntilRunning(waitCtx)
+			cancel()
+			if ready && ctx.Err() == nil {
+				pr := r.probeSingle(ctx, RouteTailscale, tsProbeURL, tsProbeTimeout)
+				// Allow one short retry if the first dial failed quickly while DERP/netstack was warming up.
+				if !pr.Reachable && pr.LatencyMs < 1500 && ctx.Err() == nil {
+					select {
+					case <-time.After(600 * time.Millisecond):
+						pr = r.probeSingle(ctx, RouteTailscale, tsProbeURL, tsProbeTimeout)
+					case <-ctx.Done():
+					}
+				}
+				results[RouteTailscale] = pr
+				chosen = pickReachable()
+			}
+		}
+	}
+
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
@@ -208,28 +261,18 @@ func (r *Router) Probe(ctx context.Context) RouteState {
 	}
 	r.updatedAt = time.Now().UTC()
 
-	priority := []RouteKind{RouteLAN, RouteTailscale, RoutePublic}
-	if cfg.RouteMode != RouteAuto {
-		priority = []RouteKind{cfg.RouteMode}
-	}
-
-	chosen := RouteNone
-	for _, kind := range priority {
-		if pr, ok := results[kind]; ok && pr.Reachable {
-			chosen = kind
-			if parsed, err := url.Parse(pr.URL); err == nil {
-				r.activeRoute = kind
-				r.activeURL = parsed
-				r.activeLatMs = pr.LatencyMs
-				if pr.CertFingerprint != "" {
-					r.lastCertFP = pr.CertFingerprint
-				}
+	if chosen != RouteNone {
+		pr := results[chosen]
+		if parsed, err := url.Parse(pr.URL); err == nil {
+			r.activeRoute = chosen
+			r.activeURL = parsed
+			r.activeLatMs = pr.LatencyMs
+			if pr.CertFingerprint != "" {
+				r.lastCertFP = pr.CertFingerprint
 			}
-			break
 		}
-	}
-
-	if chosen == RouteNone {
+	} else {
+		r.activeLatMs = 0
 		r.selectFallbackLocked()
 	}
 

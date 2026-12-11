@@ -19,7 +19,9 @@ struct PVEClientApp: App {
                     await appState.bootstrap()
                 }
                 .onChange(of: scenePhase) { newPhase in
-                    if newPhase == .active {
+                    if newPhase == .background {
+                        appState.handleDidEnterBackground()
+                    } else if newPhase == .active {
                         Task { await appState.handleForegroundResume() }
                     }
                 }

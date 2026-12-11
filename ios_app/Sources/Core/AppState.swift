@@ -37,6 +37,7 @@ final class AppState: ObservableObject {
     private var currentTicket: String?
     private var currentCsrf: String?
     private var tsPollTask: Task<Void, Never>?
+    private var hasEnteredBackground = false
 
     var activeServer: ServerProfile? {
         if let id = activeServerId, let match = servers.first(where: { $0.id == id }) {
@@ -59,6 +60,8 @@ final class AppState: ObservableObject {
             await refreshTailscaleStatus()
             if tsAutoStart && !tsStatus.started {
                 await startTailscale()
+            } else if tsStatus.started {
+                startTailscalePolling()
             }
             if activeServer != nil {
                 await connectActiveServer(forceProbe: true)
@@ -69,15 +72,23 @@ final class AppState: ObservableObject {
         }
     }
 
+    func handleDidEnterBackground() {
+        hasEnteredBackground = true
+    }
+
     func handleForegroundResume() async {
-        guard bridgeReady else { return }
+        guard bridgeReady, hasEnteredBackground else { return }
+        hasEnteredBackground = false
         AppLogger.shared.info("lifecycle", "App entered foreground; waking tsnet & refreshing")
         if tsStatus.started {
             if let st = try? await bridge.wakeTailscale() {
-                tsStatus = st
+                applyTailscaleStatus(st)
             }
         }
-        if activeServer != nil {
+        guard !isDemoMode, activeServer != nil, !isConnecting else { return }
+        if snapshot == nil || routeState.mode == .auto {
+            await reprobeRoutes()
+        } else {
             await refreshCluster()
         }
     }
@@ -102,12 +113,13 @@ final class AppState: ObservableObject {
     func startTailscale() async {
         saveTailscaleSettings()
         do {
-            tsStatus = try await bridge.startTailscale(
+            let st = try await bridge.startTailscale(
                 hostname: tsHostname,
                 authKey: tsAuthKey.trimmingCharacters(in: .whitespacesAndNewlines),
                 controlUrl: tsControlUrl.trimmingCharacters(in: .whitespacesAndNewlines),
                 acceptRoutes: tsAcceptRoutes
             )
+            applyTailscaleStatus(st)
             startTailscalePolling()
         } catch {
             AppLogger.shared.error("tailscale", "Start failed: \(error.localizedDescription)")
@@ -135,7 +147,33 @@ final class AppState: ObservableObject {
 
     func refreshTailscaleStatus() async {
         if let st = try? await bridge.fetchTailscaleStatus() {
-            tsStatus = st
+            applyTailscaleStatus(st)
+        }
+    }
+
+    private func applyTailscaleStatus(_ newStatus: TsStatus) {
+        let wasRunning = tsStatus.isRunning
+        tsStatus = newStatus
+        if !wasRunning && newStatus.isRunning {
+            AppLogger.shared.info("tailscale", "Embedded tsnet is now Running")
+            Task { await handleTailscaleBecameRunning() }
+        }
+    }
+
+    private func handleTailscaleBecameRunning() async {
+        guard bridgeReady, !isDemoMode, activeServer != nil, !isConnecting else { return }
+        let tsProbeReachable = routeState.probes["tailscale"]?.reachable ?? false
+        let shouldReprobe =
+            snapshot == nil ||
+            (routeState.mode == .auto && routeState.activeRoute != "lan" && routeState.activeRoute != "tailscale") ||
+            (routeState.mode == .tailscale && !tsProbeReachable)
+
+        guard shouldReprobe else { return }
+        AppLogger.shared.info("router", "Auto re-probing routes after Tailscale came online")
+        if snapshot == nil {
+            await connectActiveServer(forceProbe: true)
+        } else {
+            await reprobeRoutes()
         }
     }
 
@@ -143,7 +181,7 @@ final class AppState: ObservableObject {
         tsPollTask?.cancel()
         tsPollTask = Task {
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: tsStatus.isRunning ? 15_000_000_000 : 2_000_000_000)
+                try? await Task.sleep(nanoseconds: tsStatus.isRunning ? 15_000_000_000 : 1_000_000_000)
                 if Task.isCancelled { break }
                 await refreshTailscaleStatus()
                 if !tsStatus.started { break }
@@ -253,7 +291,7 @@ final class AppState: ObservableObject {
     }
 
     func connectActiveServer(forceProbe: Bool) async {
-        guard bridgeReady, let profile = activeServer else { return }
+        guard bridgeReady, let profile = activeServer, !isConnecting else { return }
         isConnecting = true
         sessionError = nil
         pendingTfaChallenge = nil
@@ -270,6 +308,33 @@ final class AppState: ObservableObject {
                 state = try await bridge.probeRoutes()
             }
             routeState = state
+
+            if forceProbe && !state.probes.isEmpty && !state.probes.values.contains(where: \.reachable) {
+                isConnecting = false
+                let latestTs = try? await bridge.fetchTailscaleStatus()
+                if let st = latestTs {
+                    let becameRunning = !tsStatus.isRunning && st.isRunning
+                    tsStatus = st
+                    if becameRunning {
+                        AppLogger.shared.info("tailscale", "tsnet became Running right after probe; re-probing immediately")
+                        Task { await connectActiveServer(forceProbe: true) }
+                        return
+                    }
+                }
+                if tsStatus.started && !tsStatus.isRunning && !tsStatus.needsLogin {
+                    sessionError = "正在等待内置 Tailscale 节点上线，连接就绪后将自动重连…"
+                    AppLogger.shared.info("pve", "No routes reachable yet while tsnet is still starting; waiting for Running")
+                } else {
+                    let details = state.probes
+                        .sorted(by: { $0.key < $1.key })
+                        .map { "\($0.key): \($0.value.error ?? "不可达")" }
+                        .joined(separator: "；")
+                    let hint = (!tsStatus.started && profile.routeMode != .lan) ? "（若不在内网，请先在「设置 → Tailscale」启动内置节点）" : ""
+                    sessionError = "暂无可用连接链路（\(details)）\(hint)"
+                    AppLogger.shared.warn("pve", "No reachable routes after probe: \(details)")
+                }
+                return
+            }
 
             if profile.authMode == .password && (currentTicket?.isEmpty ?? true) {
                 let res = try await pveAPI.createTicket(
@@ -291,6 +356,9 @@ final class AppState: ObservableObject {
             snapshot = try await pveAPI.fetchClusterSnapshot()
             isConnecting = false
             AppLogger.shared.info("pve", "Connected to \(profile.name) via \(routeState.activeRoute) (\(routeState.latencyMs)ms)")
+            if routeState.activeRoute == "tailscale" && !tsStatus.isRunning {
+                await refreshTailscaleStatus()
+            }
         } catch {
             isConnecting = false
             sessionError = error.localizedDescription
@@ -352,6 +420,14 @@ final class AppState: ObservableObject {
     }
 
     func switchRouteMode(_ mode: RouteMode) async {
+        if let id = activeServer?.id, let idx = servers.firstIndex(where: { $0.id == id }) {
+            servers[idx].routeMode = mode
+            persistServers()
+        }
+        if snapshot == nil {
+            await connectActiveServer(forceProbe: true)
+            return
+        }
         isRefreshing = true
         sessionError = nil
         do {
@@ -365,6 +441,10 @@ final class AppState: ObservableObject {
     }
 
     func reprobeRoutes() async {
+        if snapshot == nil {
+            await connectActiveServer(forceProbe: true)
+            return
+        }
         isRefreshing = true
         sessionError = nil
         do {
