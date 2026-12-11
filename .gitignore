@@ -1,0 +1,28 @@
+# OS & IDE
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Go build outputs & downloaded web console vendor assets
+go_core/build/
+go_core/dist/
+go_core/internal/webassets/static/novnc/vendor/core/
+go_core/internal/webassets/static/novnc/vendor/LICENSE.txt
+go_core/internal/webassets/static/xterm/vendor/xterm.js
+go_core/internal/webassets/static/xterm/vendor/xterm.css
+go_core/internal/webassets/static/xterm/vendor/addon-fit.js
+*.a
+*.dll
+*.so
+*.dylib
+*.exe
+*.out
+
+# Generated Xcode project & build outputs
+ios_app/PVEClient.xcodeproj/
+ios_app/Frameworks/PveBridge.xcframework/
+ios_app/build/
+ios_app/dist/
+*.ipa
+*.xcarchive

@@ -1,0 +1,7 @@
+* text=auto
+*.sh text eol=lf
+*.ps1 text eol=crlf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.swift text eol=lf
+*.podspec text eol=lf

@@ -1,0 +1,340 @@
+import Foundation
+import SwiftUI
+
+@MainActor
+final class AppState: ObservableObject {
+    let bridge = BridgeClient()
+    lazy var pveAPI = PveAPIClient(bridge: bridge)
+
+    // Startup & Bridge
+    @Published var bridgeReady = false
+    @Published var bridgeError: String?
+
+    // Tailscale
+    @Published var tsStatus = TsStatus()
+    @Published var tsHostname: String = UserDefaults.standard.string(forKey: "ts_hostname") ?? "pveclient-ios"
+    @Published var tsControlUrl: String = UserDefaults.standard.string(forKey: "ts_control_url") ?? ""
+    @Published var tsAutoStart: Bool = UserDefaults.standard.bool(forKey: "ts_auto_start")
+    @Published var tsAuthKey: String = KeychainStore.load(account: "ts_auth_key") ?? ""
+
+    // Servers
+    @Published var servers: [ServerProfile] = []
+    @Published var activeServerId: String?
+
+    // Session & Data
+    @Published var routeState = RouteState()
+    @Published var snapshot: PveClusterSnapshot?
+    @Published var isConnecting = false
+    @Published var isRefreshing = false
+    @Published var sessionError: String?
+
+    // TOTP 2FA Challenge
+    @Published var pendingTfaChallenge: String?
+    @Published var pendingTfaUsername: String?
+
+    private var currentTicket: String?
+    private var currentCsrf: String?
+    private var tsPollTask: Task<Void, Never>?
+
+    var activeServer: ServerProfile? {
+        if let id = activeServerId, let match = servers.first(where: { $0.id == id }) {
+            return match
+        }
+        return servers.first
+    }
+
+    init() {
+        loadSavedServers()
+    }
+
+    func bootstrap() async {
+        guard !bridgeReady else { return }
+        AppLogger.shared.info("app", "Bootstrapping PVEClient native iOS app")
+        do {
+            try bridge.start()
+            bridgeReady = true
+            bridgeError = nil
+            await refreshTailscaleStatus()
+            if tsAutoStart && !tsStatus.started {
+                await startTailscale()
+            }
+            if activeServer != nil {
+                await connectActiveServer(forceProbe: true)
+            }
+        } catch {
+            bridgeError = error.localizedDescription
+            AppLogger.shared.error("app", "Bootstrap failed: \(error.localizedDescription)")
+        }
+    }
+
+    func handleForegroundResume() async {
+        guard bridgeReady else { return }
+        AppLogger.shared.info("lifecycle", "App entered foreground; waking tsnet & refreshing")
+        if tsStatus.started {
+            if let st = try? await bridge.wakeTailscale() {
+                tsStatus = st
+            }
+        }
+        if activeServer != nil {
+            await refreshCluster()
+        }
+    }
+
+    // MARK: - Tailscale Actions
+
+    func saveTailscaleSettings() {
+        let host = tsHostname.trimmingCharacters(in: .whitespacesAndNewlines)
+        tsHostname = host.isEmpty ? "pveclient-ios" : host
+        UserDefaults.standard.set(tsHostname, forKey: "ts_hostname")
+        UserDefaults.standard.set(tsControlUrl.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "ts_control_url")
+        UserDefaults.standard.set(tsAutoStart, forKey: "ts_auto_start")
+        let key = tsAuthKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if key.isEmpty {
+            KeychainStore.delete(account: "ts_auth_key")
+        } else {
+            KeychainStore.save(key, account: "ts_auth_key")
+        }
+    }
+
+    func startTailscale() async {
+        saveTailscaleSettings()
+        do {
+            tsStatus = try await bridge.startTailscale(
+                hostname: tsHostname,
+                authKey: tsAuthKey.trimmingCharacters(in: .whitespacesAndNewlines),
+                controlUrl: tsControlUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+            )
+            startTailscalePolling()
+        } catch {
+            AppLogger.shared.error("tailscale", "Start failed: \(error.localizedDescription)")
+            tsStatus.lastError = error.localizedDescription
+        }
+    }
+
+    func stopTailscale() async {
+        tsPollTask?.cancel()
+        do {
+            tsStatus = try await bridge.stopTailscale()
+        } catch {
+            AppLogger.shared.error("tailscale", "Stop failed: \(error.localizedDescription)")
+        }
+    }
+
+    func logoutTailscale() async {
+        tsPollTask?.cancel()
+        do {
+            tsStatus = try await bridge.logoutTailscale()
+        } catch {
+            AppLogger.shared.error("tailscale", "Logout failed: \(error.localizedDescription)")
+        }
+    }
+
+    func refreshTailscaleStatus() async {
+        if let st = try? await bridge.fetchTailscaleStatus() {
+            tsStatus = st
+        }
+    }
+
+    private func startTailscalePolling() {
+        tsPollTask?.cancel()
+        tsPollTask = Task {
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: tsStatus.isRunning ? 15_000_000_000 : 2_000_000_000)
+                if Task.isCancelled { break }
+                await refreshTailscaleStatus()
+                if !tsStatus.started { break }
+            }
+        }
+    }
+
+    // MARK: - Server Persistence
+
+    func loadSavedServers() {
+        if let data = UserDefaults.standard.data(forKey: "pve_servers_v1"),
+           let decoded = try? JSONDecoder().decode([ServerProfile].self, from: data) {
+            servers = decoded
+        }
+        activeServerId = UserDefaults.standard.string(forKey: "pve_active_server_id") ?? servers.first?.id
+    }
+
+    func saveServer(_ profile: ServerProfile, secret: ServerSecret) async {
+        if let idx = servers.firstIndex(where: { $0.id == profile.id }) {
+            servers[idx] = profile
+        } else {
+            servers.append(profile)
+        }
+        persistServers()
+        if let secretData = try? JSONEncoder().encode(secret),
+           let str = String(data: secretData, encoding: .utf8) {
+            KeychainStore.save(str, account: "pve_secret_\(profile.id)")
+        }
+        activeServerId = profile.id
+        UserDefaults.standard.set(profile.id, forKey: "pve_active_server_id")
+        resetSession()
+        await connectActiveServer(forceProbe: true)
+    }
+
+    func deleteServer(id: String) {
+        servers.removeAll { $0.id == id }
+        KeychainStore.delete(account: "pve_secret_\(id)")
+        if activeServerId == id {
+            activeServerId = servers.first?.id
+            UserDefaults.standard.set(activeServerId, forKey: "pve_active_server_id")
+            resetSession()
+        }
+        persistServers()
+    }
+
+    func selectServer(id: String) async {
+        activeServerId = id
+        UserDefaults.standard.set(id, forKey: "pve_active_server_id")
+        resetSession()
+        await connectActiveServer(forceProbe: true)
+    }
+
+    func loadSecret(for serverId: String) -> ServerSecret {
+        guard let raw = KeychainStore.load(account: "pve_secret_\(serverId)"),
+              let data = raw.data(using: .utf8),
+              let secret = try? JSONDecoder().decode(ServerSecret.self, from: data) else {
+            return ServerSecret()
+        }
+        return secret
+    }
+
+    private func persistServers() {
+        if let data = try? JSONEncoder().encode(servers) {
+            UserDefaults.standard.set(data, forKey: "pve_servers_v1")
+        }
+    }
+
+    // MARK: - Proxmox Session
+
+    func resetSession() {
+        currentTicket = nil
+        currentCsrf = nil
+        snapshot = nil
+        sessionError = nil
+        pendingTfaChallenge = nil
+        pendingTfaUsername = nil
+    }
+
+    func connectActiveServer(forceProbe: Bool) async {
+        guard bridgeReady, let profile = activeServer else { return }
+        isConnecting = true
+        sessionError = nil
+        pendingTfaChallenge = nil
+
+        do {
+            let secret = loadSecret(for: profile.id)
+            var state = try await bridge.configureTarget(
+                profile: profile,
+                secret: secret,
+                ticket: currentTicket ?? "",
+                csrfToken: currentCsrf ?? ""
+            )
+            if forceProbe {
+                state = try await bridge.probeRoutes()
+            }
+            routeState = state
+
+            if profile.authMode == .password && (currentTicket?.isEmpty ?? true) {
+                let res = try await pveAPI.createTicket(
+                    username: profile.fullUsername,
+                    password: secret.password
+                )
+                if res.needTfa {
+                    pendingTfaChallenge = res.ticket
+                    pendingTfaUsername = profile.fullUsername
+                    isConnecting = false
+                    AppLogger.shared.info("pve", "TOTP verification required for \(profile.fullUsername)")
+                    return
+                }
+                currentTicket = res.ticket
+                currentCsrf = res.csrfToken
+                try await bridge.updateTicketAuth(ticket: res.ticket, csrfToken: res.csrfToken)
+            }
+
+            snapshot = try await pveAPI.fetchClusterSnapshot()
+            isConnecting = false
+            AppLogger.shared.info("pve", "Connected to \(profile.name) via \(routeState.activeRoute) (\(routeState.latencyMs)ms)")
+        } catch {
+            isConnecting = false
+            sessionError = error.localizedDescription
+            AppLogger.shared.error("pve", "Connect failed: \(error.localizedDescription)")
+        }
+    }
+
+    func submitTotp(code: String) async {
+        guard let challenge = pendingTfaChallenge,
+              let username = pendingTfaUsername else { return }
+        isConnecting = true
+        sessionError = nil
+        do {
+            let res = try await pveAPI.createTicket(
+                username: username,
+                password: "",
+                tfaChallenge: challenge,
+                totpCode: code.trimmingCharacters(in: .whitespacesAndNewlines)
+            )
+            currentTicket = res.ticket
+            currentCsrf = res.csrfToken
+            try await bridge.updateTicketAuth(ticket: res.ticket, csrfToken: res.csrfToken)
+            pendingTfaChallenge = nil
+            pendingTfaUsername = nil
+            snapshot = try await pveAPI.fetchClusterSnapshot()
+            isConnecting = false
+        } catch {
+            isConnecting = false
+            sessionError = "TOTP 验证失败: \(error.localizedDescription)"
+            AppLogger.shared.error("pve", "TOTP failed: \(error.localizedDescription)")
+        }
+    }
+
+    func refreshCluster() async {
+        guard bridgeReady, activeServer != nil else { return }
+        if snapshot == nil {
+            await connectActiveServer(forceProbe: true)
+            return
+        }
+        isRefreshing = true
+        sessionError = nil
+        do {
+            snapshot = try await pveAPI.fetchClusterSnapshot()
+            isRefreshing = false
+        } catch let err as PveAPIError where err.statusCode == 401 {
+            AppLogger.shared.warn("pve", "PVE ticket expired (401); re-authenticating")
+            currentTicket = nil
+            currentCsrf = nil
+            isRefreshing = false
+            await connectActiveServer(forceProbe: false)
+        } catch {
+            isRefreshing = false
+            sessionError = error.localizedDescription
+        }
+    }
+
+    func switchRouteMode(_ mode: RouteMode) async {
+        isRefreshing = true
+        sessionError = nil
+        do {
+            _ = try await bridge.setRouteMode(mode)
+            routeState = try await bridge.probeRoutes()
+            await refreshCluster()
+        } catch {
+            isRefreshing = false
+            sessionError = "切换链路失败: \(error.localizedDescription)"
+        }
+    }
+
+    func reprobeRoutes() async {
+        isRefreshing = true
+        sessionError = nil
+        do {
+            routeState = try await bridge.probeRoutes()
+            await refreshCluster()
+        } catch {
+            isRefreshing = false
+            sessionError = "重新探测失败: \(error.localizedDescription)"
+        }
+    }
+}

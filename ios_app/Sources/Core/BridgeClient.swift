@@ -1,0 +1,233 @@
+import Foundation
+import PveBridge
+
+enum BridgeError: LocalizedError {
+    case notStarted
+    case startupFailed(String)
+    case httpError(Int, String)
+
+    var errorDescription: String? {
+        switch self {
+        case .notStarted: return "内置 Go 网络核心尚未启动"
+        case .startupFailed(let msg): return "启动 Go 网络核心失败: \(msg)"
+        case .httpError(let code, let msg): return "Bridge HTTP \(code): \(msg)"
+        }
+    }
+}
+
+final class BridgeClient {
+    private(set) var port: Int = 0
+    private(set) var token: String = ""
+    private let session: URLSession
+
+    init() {
+        let cfg = URLSessionConfiguration.default
+        cfg.timeoutIntervalForRequest = 25
+        cfg.timeoutIntervalForResource = 60
+        self.session = URLSession(configuration: cfg)
+    }
+
+    var isStarted: Bool { port > 0 && !token.isEmpty }
+    var baseURLString: String { "http://127.0.0.1:\(port)" }
+
+    func start() throws {
+        if isStarted { return }
+
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        let tsStateDir = appSupport.appendingPathComponent("tsnet", isDirectory: true)
+        try? FileManager.default.createDirectory(at: tsStateDir, withIntermediateDirectories: true)
+
+        let payload: [String: String] = [
+            "stateDir": tsStateDir.path,
+            "logDir": AppLogger.shared.logDirectory.path,
+            "bindAddr": "127.0.0.1:0"
+        ]
+        let data = try JSONSerialization.data(withJSONObject: payload)
+        let jsonStr = String(data: data, encoding: .utf8) ?? "{}"
+
+        let rawResponse: String = jsonStr.withCString { cStr in
+            let mutablePtr = UnsafeMutablePointer(mutating: cStr)
+            guard let outPtr = PveBridgeStart(mutablePtr) else { return "" }
+            defer { PveBridgeFreeString(outPtr) }
+            return String(cString: outPtr)
+        }
+
+        guard let respData = rawResponse.data(using: .utf8),
+              let info = try? JSONDecoder().decode(BridgeStartInfo.self, from: respData) else {
+            AppLogger.shared.error("bridge", "Invalid PveBridgeStart response: \(rawResponse)")
+            throw BridgeError.startupFailed("无法解析启动响应")
+        }
+        if let err = info.error, !err.isEmpty {
+            AppLogger.shared.error("bridge", "PveBridgeStart error: \(err)")
+            throw BridgeError.startupFailed(err)
+        }
+
+        self.port = info.port
+        self.token = info.token
+        AppLogger.shared.info("bridge", "Go bridge started on 127.0.0.1:\(info.port)")
+    }
+
+    func stop() {
+        PveBridgeStop()
+        port = 0
+        token = ""
+        AppLogger.shared.info("bridge", "Go bridge stopped")
+    }
+
+    // MARK: - Tailscale Controls
+
+    func startTailscale(hostname: String, authKey: String, controlUrl: String) async throws -> TsStatus {
+        AppLogger.shared.info("tailscale", "Requesting tsnet start hostname=\(hostname) controlUrl=\(controlUrl)")
+        return try await requestJSON(
+            method: "POST",
+            path: "/_bridge/ts/start",
+            body: [
+                "hostname": hostname,
+                "authKey": authKey,
+                "controlUrl": controlUrl,
+                "ephemeral": false
+            ]
+        )
+    }
+
+    func stopTailscale() async throws -> TsStatus {
+        AppLogger.shared.info("tailscale", "Stopping tsnet node")
+        return try await requestJSON(method: "POST", path: "/_bridge/ts/stop")
+    }
+
+    func logoutTailscale() async throws -> TsStatus {
+        AppLogger.shared.warn("tailscale", "Logging out and resetting tsnet node")
+        return try await requestJSON(method: "POST", path: "/_bridge/ts/logout")
+    }
+
+    func wakeTailscale() async throws -> TsStatus {
+        try await requestJSON(method: "POST", path: "/_bridge/ts/wake")
+    }
+
+    func fetchTailscaleStatus() async throws -> TsStatus {
+        try await requestJSON(method: "GET", path: "/_bridge/ts/status")
+    }
+
+    // MARK: - Routing & Target Controls
+
+    func configureTarget(
+        profile: ServerProfile,
+        secret: ServerSecret,
+        ticket: String = "",
+        csrfToken: String = ""
+    ) async throws -> RouteState {
+        let authDict: [String: Any]
+        switch profile.authMode {
+        case .token:
+            authDict = [
+                "type": "token",
+                "tokenId": profile.fullTokenId,
+                "tokenSecret": secret.tokenSecret
+            ]
+        case .password:
+            authDict = [
+                "type": ticket.isEmpty ? "none" : "ticket",
+                "ticket": ticket,
+                "csrfToken": csrfToken
+            ]
+        }
+
+        let body: [String: Any] = [
+            "serverId": profile.id,
+            "name": profile.name,
+            "lanUrl": profile.lanUrl,
+            "tailscaleUrl": profile.tailscaleUrl,
+            "publicUrl": profile.publicUrl,
+            "routeMode": profile.routeMode.rawValue,
+            "allowInsecureTls": profile.allowInsecureTls,
+            "expectedFingerprint": profile.expectedFingerprint,
+            "auth": authDict
+        ]
+        return try await requestJSON(method: "POST", path: "/_bridge/target/configure", body: body)
+    }
+
+    func updateTicketAuth(ticket: String, csrfToken: String) async throws {
+        let _: [String: Bool] = try await requestJSON(
+            method: "POST",
+            path: "/_bridge/target/auth",
+            body: [
+                "type": "ticket",
+                "ticket": ticket,
+                "csrfToken": csrfToken
+            ]
+        )
+    }
+
+    func probeRoutes() async throws -> RouteState {
+        try await requestJSON(method: "POST", path: "/_bridge/route/probe")
+    }
+
+    func setRouteMode(_ mode: RouteMode) async throws -> RouteState {
+        try await requestJSON(method: "POST", path: "/_bridge/route/mode", body: ["mode": mode.rawValue])
+    }
+
+    // MARK: - Logs
+
+    func fetchGoLogs(limit: Int = 500) async throws -> GoLogSnapshot {
+        try await requestJSON(method: "GET", path: "/_bridge/logs?limit=\(limit)")
+    }
+
+    func clearGoLogs() async throws {
+        let _: [String: Bool] = try await requestJSON(method: "POST", path: "/_bridge/logs/clear")
+    }
+
+    // MARK: - Console URL Builders
+
+    func buildNoVncURL(targetPath: String, vncPort: Int, vncTicket: String) -> URL? {
+        var comps = URLComponents(string: "\(baseURLString)/_bridge/novnc/index.html")
+        comps?.queryItems = [
+            URLQueryItem(name: "targetPath", value: targetPath),
+            URLQueryItem(name: "port", value: "\(vncPort)"),
+            URLQueryItem(name: "vncticket", value: vncTicket),
+            URLQueryItem(name: "password", value: vncTicket),
+            URLQueryItem(name: "token", value: token),
+            URLQueryItem(name: "scale", value: "1")
+        ]
+        return comps?.url
+    }
+
+    func buildXtermURL(targetPath: String, termPort: Int, termTicket: String, user: String) -> URL? {
+        var comps = URLComponents(string: "\(baseURLString)/_bridge/xterm/index.html")
+        comps?.queryItems = [
+            URLQueryItem(name: "targetPath", value: targetPath),
+            URLQueryItem(name: "port", value: "\(termPort)"),
+            URLQueryItem(name: "vncticket", value: termTicket),
+            URLQueryItem(name: "user", value: user),
+            URLQueryItem(name: "token", value: token)
+        ]
+        return comps?.url
+    }
+
+    // MARK: - Internal HTTP Helper
+
+    private func requestJSON<T: Decodable>(
+        method: String,
+        path: String,
+        body: [String: Any]? = nil
+    ) async throws -> T {
+        guard isStarted, let url = URL(string: "\(baseURLString)\(path)") else {
+            throw BridgeError.notStarted
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = method
+        req.setValue(token, forHTTPHeaderField: "X-Bridge-Token")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if let body {
+            req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        }
+
+        let (data, response) = try await session.data(for: req)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(status) else {
+            let msg = String(data: data, encoding: .utf8) ?? "Unknown error"
+            throw BridgeError.httpError(status, msg)
+        }
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+}
