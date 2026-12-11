@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"strconv"
@@ -42,6 +43,8 @@ type BridgeServer struct {
 	mu       sync.Mutex
 	token    string
 	port     int
+	bindAddr string
+	stopped  bool
 	listener net.Listener
 	httpSrv  *http.Server
 	logger   *applog.Logger
@@ -94,35 +97,27 @@ func (s *BridgeServer) Start(bindAddr string) (StartInfo, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if s.listener != nil {
+	if s.listener != nil && !s.stopped {
 		return StartInfo{Port: s.port, Token: s.token}, nil
 	}
 
 	if strings.TrimSpace(bindAddr) == "" {
 		bindAddr = "127.0.0.1:0"
 	}
+	s.bindAddr = bindAddr
+	s.stopped = false
 
-	ln, err := net.Listen("tcp", bindAddr)
+	ln, port, err := s.bindListenerLocked(0)
 	if err != nil {
 		return StartInfo{Error: err.Error()}, err
 	}
 
-	tcpAddr, ok := ln.Addr().(*net.TCPAddr)
-	if !ok {
-		_ = ln.Close()
-		return StartInfo{Error: "unexpected listener address"}, errors.New("unexpected listener address")
-	}
-
+	httpSrv := s.newHTTPServer()
 	s.listener = ln
-	s.port = tcpAddr.Port
-	s.httpSrv = &http.Server{
-		Handler:           s.buildMux(),
-		ReadHeaderTimeout: 15 * time.Second,
-	}
+	s.port = port
+	s.httpSrv = httpSrv
 
-	go func() {
-		_ = s.httpSrv.Serve(ln)
-	}()
+	go s.serveLoop(ln, httpSrv)
 
 	s.logger.Info("server", "bridge server listening on 127.0.0.1:%d", s.port)
 	return StartInfo{
@@ -131,9 +126,166 @@ func (s *BridgeServer) Start(bindAddr string) (StartInfo, error) {
 	}, nil
 }
 
+// EnsureListening checks whether the loopback HTTP listener is actively accepting
+// connections (iOS background suspension frequently revokes listening TCP sockets).
+// If the listener was closed by the OS, it transparently rebinds (preferring the
+// existing port) while preserving Tailscale, Router, and log state.
+func (s *BridgeServer) EnsureListening() StartInfo {
+	s.mu.Lock()
+	port := s.port
+	stopped := s.stopped
+	token := s.token
+	s.mu.Unlock()
+
+	if stopped {
+		return StartInfo{Error: "bridge server is stopped"}
+	}
+
+	if port > 0 && loopbackPortAlive(port) {
+		return StartInfo{Port: port, Token: token}
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.stopped {
+		return StartInfo{Error: "bridge server is stopped"}
+	}
+	if s.port > 0 && loopbackPortAlive(s.port) {
+		return StartInfo{Port: s.port, Token: s.token}
+	}
+
+	oldPort := s.port
+	if s.listener != nil {
+		_ = s.listener.Close()
+		s.listener = nil
+	}
+	if s.httpSrv != nil {
+		_ = s.httpSrv.Close()
+		s.httpSrv = nil
+	}
+
+	ln, newPort, err := s.bindListenerLocked(oldPort)
+	if err != nil {
+		s.logger.Error("server", "failed to recover loopback listener: %v", err)
+		return StartInfo{Error: err.Error()}
+	}
+
+	httpSrv := s.newHTTPServer()
+	s.listener = ln
+	s.port = newPort
+	s.httpSrv = httpSrv
+	go s.serveLoop(ln, httpSrv)
+
+	s.logger.Info("server", "recovered bridge listener on 127.0.0.1:%d (prev=%d)", newPort, oldPort)
+	return StartInfo{
+		Port:  s.port,
+		Token: s.token,
+	}
+}
+
+func (s *BridgeServer) newHTTPServer() *http.Server {
+	return &http.Server{
+		Handler:           s.buildMux(),
+		ReadHeaderTimeout: 15 * time.Second,
+	}
+}
+
+func (s *BridgeServer) bindListenerLocked(preferredPort int) (net.Listener, int, error) {
+	if preferredPort > 0 {
+		if ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", preferredPort)); err == nil {
+			if tcpAddr, ok := ln.Addr().(*net.TCPAddr); ok {
+				return ln, tcpAddr.Port, nil
+			}
+			_ = ln.Close()
+		}
+	}
+	addr := s.bindAddr
+	if strings.TrimSpace(addr) == "" {
+		addr = "127.0.0.1:0"
+	}
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return nil, 0, err
+	}
+	tcpAddr, ok := ln.Addr().(*net.TCPAddr)
+	if !ok {
+		_ = ln.Close()
+		return nil, 0, errors.New("unexpected listener address")
+	}
+	return ln, tcpAddr.Port, nil
+}
+
+func (s *BridgeServer) serveLoop(ln net.Listener, httpSrv *http.Server) {
+	for {
+		err := httpSrv.Serve(ln)
+		if err == nil || errors.Is(err, http.ErrServerClosed) {
+			return
+		}
+
+		s.mu.Lock()
+		if s.stopped || s.listener != ln {
+			s.mu.Unlock()
+			return
+		}
+		oldPort := s.port
+		_ = ln.Close()
+		s.listener = nil
+		s.httpSrv = nil
+		s.mu.Unlock()
+
+		s.logger.Warn("server", "bridge listener exited (%v); attempting loopback rebind", err)
+
+		var newLn net.Listener
+		var newPort int
+		var bindErr error
+		backoff := 150 * time.Millisecond
+		for attempt := 0; attempt < 6; attempt++ {
+			s.mu.Lock()
+			if s.stopped || s.listener != nil {
+				// Stopped or already recovered by EnsureListening().
+				s.mu.Unlock()
+				return
+			}
+			newLn, newPort, bindErr = s.bindListenerLocked(oldPort)
+			if bindErr == nil {
+				newSrv := s.newHTTPServer()
+				s.listener = newLn
+				s.port = newPort
+				s.httpSrv = newSrv
+				s.mu.Unlock()
+
+				s.logger.Info("server", "auto-rebound bridge listener on 127.0.0.1:%d", newPort)
+				ln = newLn
+				httpSrv = newSrv
+				break
+			}
+			s.mu.Unlock()
+			time.Sleep(backoff)
+			if backoff < time.Second {
+				backoff *= 2
+			}
+		}
+		if bindErr != nil {
+			s.logger.Error("server", "auto-rebind failed after retries: %v", bindErr)
+			return
+		}
+	}
+}
+
+func loopbackPortAlive(port int) bool {
+	conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 150*time.Millisecond)
+	if err != nil {
+		return false
+	}
+	_ = conn.Close()
+	return true
+}
+
 // Stop gracefully closes the HTTP server and embedded Tailscale node.
 func (s *BridgeServer) Stop(ctx context.Context) error {
 	s.mu.Lock()
+	s.stopped = true
 	srv := s.httpSrv
 	ln := s.listener
 	s.httpSrv = nil

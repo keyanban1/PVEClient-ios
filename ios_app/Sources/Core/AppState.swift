@@ -82,7 +82,12 @@ final class AppState: ObservableObject {
     func handleForegroundResume() async {
         guard bridgeReady, hasEnteredBackground else { return }
         hasEnteredBackground = false
-        AppLogger.shared.info("lifecycle", "App entered foreground; waking tsnet & refreshing")
+        AppLogger.shared.info("lifecycle", "App entered foreground; verifying bridge listener & waking tsnet")
+        do {
+            try bridge.ensureRunning()
+        } catch {
+            AppLogger.shared.error("lifecycle", "Failed to recover bridge listener on resume: \(error.localizedDescription)")
+        }
         if tsStatus.started {
             if let st = try? await bridge.wakeTailscale() {
                 applyTailscaleStatus(st)

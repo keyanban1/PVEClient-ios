@@ -36,10 +36,7 @@ func PveBridgeStart(configJSON *C.char) *C.char {
 	}
 
 	if instance != nil {
-		return marshalC(server.StartInfo{
-			Port:  instance.Port(),
-			Token: instance.Token(),
-		})
+		return marshalC(instance.EnsureListening())
 	}
 
 	srv, err := server.New(cfg)

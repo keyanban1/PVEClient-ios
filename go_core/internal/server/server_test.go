@@ -131,3 +131,45 @@ func TestBridgeServerLifecycleAndAuth(t *testing.T) {
 		t.Fatalf("expected X-PVE-Route=lan, got %q", resp.Header.Get("X-PVE-Route"))
 	}
 }
+
+func TestBridgeServerRecoverAfterOSClosesListener(t *testing.T) {
+	srv, err := New(Config{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("new server: %v", err)
+	}
+	info, err := srv.Start("127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("start server: %v", err)
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = srv.Stop(ctx)
+	}()
+
+	// Simulate iOS background suspension revoking the underlying TCP listener socket.
+	srv.mu.Lock()
+	if srv.listener != nil {
+		_ = srv.listener.Close()
+	}
+	srv.mu.Unlock()
+
+	recovered := srv.EnsureListening()
+	if recovered.Error != "" || recovered.Port <= 0 {
+		t.Fatalf("expected EnsureListening to recover listener, got %+v", recovered)
+	}
+	if recovered.Token != info.Token {
+		t.Fatalf("expected token to remain unchanged after recovery")
+	}
+
+	req, _ := http.NewRequest(http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/_bridge/health", recovered.Port), nil)
+	req.Header.Set("X-Bridge-Token", recovered.Token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("health after recovery failed: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 after recovery, got %d", resp.StatusCode)
+	}
+}

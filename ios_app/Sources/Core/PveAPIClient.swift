@@ -677,7 +677,7 @@ final class PveAPIClient {
         return cs
     }()
 
-    private func perform(method: String, path: String, form: [String: String]?) async throws -> Any? {
+    private func perform(method: String, path: String, form: [String: String]?, allowRecoveryRetry: Bool = true) async throws -> Any? {
         guard bridge.isStarted,
               let url = URL(string: "\(bridge.baseURLString)/_bridge/pve/api2/json\(path)") else {
             throw BridgeError.notStarted
@@ -685,7 +685,7 @@ final class PveAPIClient {
 
         var req = URLRequest(url: url)
         req.httpMethod = method
-        req.setValue(bridge.token, forHTTPHeaderField: "X-Bridge-Token")
+        req.setValue(bridge.currentToken, forHTTPHeaderField: "X-Bridge-Token")
         if let form, !form.isEmpty {
             req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
             let encoded = form.map { k, v in
@@ -696,7 +696,19 @@ final class PveAPIClient {
             req.httpBody = encoded.data(using: .utf8)
         }
 
-        let (data, response) = try await session.data(for: req)
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: req)
+        } catch {
+            if allowRecoveryRetry && bridge.isLocalBridgeDisconnectError(error) {
+                AppLogger.shared.warn("pve", "Local bridge disconnected during \(method) \(path); recovering and retrying")
+                try bridge.ensureRunning()
+                return try await perform(method: method, path: path, form: form, allowRecoveryRetry: false)
+            }
+            throw error
+        }
+
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
 

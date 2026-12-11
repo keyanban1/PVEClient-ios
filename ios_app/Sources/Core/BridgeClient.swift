@@ -16,6 +16,7 @@ enum BridgeError: LocalizedError {
 }
 
 final class BridgeClient {
+    private let stateLock = NSLock()
     private(set) var port: Int = 0
     private(set) var token: String = ""
     private let session: URLSession
@@ -27,11 +28,44 @@ final class BridgeClient {
         self.session = URLSession(configuration: cfg)
     }
 
-    var isStarted: Bool { port > 0 && !token.isEmpty }
-    var baseURLString: String { "http://127.0.0.1:\(port)" }
+    var isStarted: Bool {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return port > 0 && !token.isEmpty
+    }
+
+    var baseURLString: String {
+        stateLock.lock()
+        let p = port
+        stateLock.unlock()
+        return "http://127.0.0.1:\(p)"
+    }
+
+    var currentToken: String {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return token
+    }
 
     func start() throws {
         if isStarted { return }
+        try startOrRecover(isRecovery: false)
+    }
+
+    /// Re-verifies the Go loopback TCP listener (which iOS may reclaim during background
+    /// suspension) and transparently rebinds it if needed while keeping Tailscale alive.
+    func ensureRunning() throws {
+        try startOrRecover(isRecovery: isStarted)
+    }
+
+    func isLocalBridgeDisconnectError(_ error: Error) -> Bool {
+        guard let urlErr = error as? URLError else { return false }
+        return urlErr.code == .cannotConnectToHost || urlErr.code == .networkConnectionLost
+    }
+
+    private func startOrRecover(isRecovery: Bool) throws {
+        stateLock.lock()
+        defer { stateLock.unlock() }
 
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
@@ -64,15 +98,26 @@ final class BridgeClient {
             throw BridgeError.startupFailed(err)
         }
 
+        let prevPort = self.port
         self.port = info.port
         self.token = info.token
-        AppLogger.shared.info("bridge", "Go bridge started on 127.0.0.1:\(info.port)")
+        if isRecovery {
+            if prevPort != info.port {
+                AppLogger.shared.warn("bridge", "Recovered Go bridge on new port 127.0.0.1:\(info.port) (prev=\(prevPort))")
+            } else {
+                AppLogger.shared.info("bridge", "Verified/recovered Go bridge on 127.0.0.1:\(info.port)")
+            }
+        } else {
+            AppLogger.shared.info("bridge", "Go bridge started on 127.0.0.1:\(info.port)")
+        }
     }
 
     func stop() {
+        stateLock.lock()
         PveBridgeStop()
         port = 0
         token = ""
+        stateLock.unlock()
         AppLogger.shared.info("bridge", "Go bridge stopped")
     }
 
@@ -209,7 +254,7 @@ final class BridgeClient {
             ("port", "\(vncPort)"),
             ("vncticket", vncTicket),
             ("password", vncTicket),
-            ("token", token),
+            ("token", currentToken),
             ("scale", "1")
         ])
         return URL(string: "\(baseURLString)/_bridge/novnc/index.html?\(query)")
@@ -221,7 +266,7 @@ final class BridgeClient {
             ("port", "\(termPort)"),
             ("vncticket", termTicket),
             ("user", user),
-            ("token", token)
+            ("token", currentToken)
         ])
         return URL(string: "\(baseURLString)/_bridge/xterm/index.html?\(query)")
     }
@@ -231,20 +276,33 @@ final class BridgeClient {
     private func requestJSON<T: Decodable>(
         method: String,
         path: String,
-        body: [String: Any]? = nil
+        body: [String: Any]? = nil,
+        allowRecoveryRetry: Bool = true
     ) async throws -> T {
         guard isStarted, let url = URL(string: "\(baseURLString)\(path)") else {
             throw BridgeError.notStarted
         }
         var req = URLRequest(url: url)
         req.httpMethod = method
-        req.setValue(token, forHTTPHeaderField: "X-Bridge-Token")
+        req.setValue(currentToken, forHTTPHeaderField: "X-Bridge-Token")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if let body {
             req.httpBody = try JSONSerialization.data(withJSONObject: body)
         }
 
-        let (data, response) = try await session.data(for: req)
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: req)
+        } catch {
+            if allowRecoveryRetry && isLocalBridgeDisconnectError(error) {
+                AppLogger.shared.warn("bridge", "Loopback socket disconnected on \(method) \(path); recovering and retrying")
+                try ensureRunning()
+                return try await requestJSON(method: method, path: path, body: body, allowRecoveryRetry: false)
+            }
+            throw error
+        }
+
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
             let msg = String(data: data, encoding: .utf8) ?? "Unknown error"
