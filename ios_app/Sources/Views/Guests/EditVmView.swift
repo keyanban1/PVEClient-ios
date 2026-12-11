@@ -92,10 +92,23 @@ struct EditVmView: View {
     @State private var qemuAgent = false
     @State private var qemuAgentFstrim = false
 
-    // Core hardware edit sheets
+    // Core hardware edit sheets & isolated drafts (never mutate displayed list until saved)
     @State private var showEditMemorySheet = false
+    @State private var draftMemoryText = "2048"
+    @State private var draftBalloonEnabled = true
+    @State private var draftMinMemoryText = "2048"
+
     @State private var showEditCpuSheet = false
+    @State private var draftSockets = 1
+    @State private var draftCores = 2
+    @State private var draftCpuType = "x86-64-v2-AES"
+    @State private var draftNuma = false
+
     @State private var showEditSystemSheet = false
+    @State private var draftVga = "std"
+    @State private var draftBios = "seabios"
+    @State private var draftMachine = "i440fx"
+    @State private var draftScsiHw = "virtio-scsi-single"
 
     // Boot order drag-and-drop sheet
     @State private var showBootOrderSheet = false
@@ -293,6 +306,9 @@ struct EditVmView: View {
                             ? "\(memoryText) MiB · 气球最小 \(minMemoryText) MiB"
                             : "\(memoryText) MiB · 已禁用气球"
                     ) {
+                        draftMemoryText = memoryText
+                        draftBalloonEnabled = balloonEnabled
+                        draftMinMemoryText = minMemoryText
                         showEditMemorySheet = true
                     }
 
@@ -304,6 +320,10 @@ struct EditVmView: View {
                             ? "\(sockets * cores) vCPU (\(sockets) 插槽 × \(cores) 核) · \(cpuType)\(numa ? " · NUMA" : "")"
                             : "\(cores) 核"
                     ) {
+                        draftSockets = sockets
+                        draftCores = cores
+                        draftCpuType = cpuType
+                        draftNuma = numa
                         showEditCpuSheet = true
                     }
 
@@ -314,6 +334,10 @@ struct EditVmView: View {
                             title: "显示 / 显卡 (Display)",
                             detail: "\(vgaDisplayLabel(vga)) · BIOS: \(bios.uppercased()) · 机型: \(machine)"
                         ) {
+                            draftVga = vga
+                            draftBios = bios
+                            draftMachine = machine
+                            draftScsiHw = scsiHw
                             showEditSystemSheet = true
                         }
                     }
@@ -558,7 +582,7 @@ struct EditVmView: View {
                     HStack {
                         Text("内存大小 (MiB)")
                         Spacer()
-                        TextField("2048", text: $memoryText)
+                        TextField("2048", text: $draftMemoryText)
                             .keyboardType(.numberPad)
                             .multilineTextAlignment(.trailing)
                             .frame(width: 90)
@@ -568,22 +592,22 @@ struct EditVmView: View {
                         HStack(spacing: 8) {
                             ForEach([1024, 2048, 4096, 8192, 16384, 32768], id: \.self) { mb in
                                 Button("\(mb / 1024)G") {
-                                    memoryText = "\(mb)"
-                                    minMemoryText = "\(mb)"
+                                    draftMemoryText = "\(mb)"
+                                    draftMinMemoryText = "\(mb)"
                                 }
                                 .buttonStyle(.bordered)
-                                .tint(memoryText == "\(mb)" ? .accentColor : .secondary)
+                                .tint(draftMemoryText == "\(mb)" ? .accentColor : .secondary)
                                 .controlSize(.small)
                             }
                         }
                     }
                     if guest.type == .qemu {
-                        Toggle("启用 Ballooning 内存气球", isOn: $balloonEnabled)
-                        if balloonEnabled {
+                        Toggle("启用 Ballooning 内存气球", isOn: $draftBalloonEnabled)
+                        if draftBalloonEnabled {
                             HStack {
                                 Text("最小内存 (MiB)")
                                 Spacer()
-                                TextField("2048", text: $minMemoryText)
+                                TextField("2048", text: $draftMinMemoryText)
                                     .keyboardType(.numberPad)
                                     .multilineTextAlignment(.trailing)
                                     .frame(width: 90)
@@ -616,19 +640,19 @@ struct EditVmView: View {
             Form {
                 Section("处理器配置") {
                     if guest.type == .qemu {
-                        Stepper("插槽数 (Sockets)：\(sockets)", value: $sockets, in: 1...4)
+                        Stepper("插槽数 (Sockets)：\(draftSockets)", value: $draftSockets, in: 1...4)
                     }
-                    Stepper("核心数 (Cores)：\(cores)", value: $cores, in: 1...64)
-                    LabeledContent("总 vCPU", value: "\(guest.type == .qemu ? sockets * cores : cores) 核")
+                    Stepper("核心数 (Cores)：\(draftCores)", value: $draftCores, in: 1...64)
+                    LabeledContent("总 vCPU", value: "\(guest.type == .qemu ? draftSockets * draftCores : draftCores) 核")
                     if guest.type == .qemu {
-                        Picker("CPU 类别", selection: $cpuType) {
+                        Picker("CPU 类别", selection: $draftCpuType) {
                             Text("x86-64-v2-AES").tag("x86-64-v2-AES")
                             Text("host（宿主机直通）").tag("host")
                             Text("x86-64-v3").tag("x86-64-v3")
                             Text("kvm64").tag("kvm64")
                             Text("qemu64").tag("qemu64")
                         }
-                        Toggle("启用 NUMA", isOn: $numa)
+                        Toggle("启用 NUMA", isOn: $draftNuma)
                     }
                 }
                 Section {
@@ -654,7 +678,7 @@ struct EditVmView: View {
         NavigationStack {
             Form {
                 Section("显示与系统硬件") {
-                    Picker("显卡 (Display)", selection: $vga) {
+                    Picker("显卡 (Display)", selection: $draftVga) {
                         Text("默认 (std)").tag("std")
                         Text("VirtIO-GPU (virtio)").tag("virtio")
                         Text("SPICE (qxl)").tag("qxl")
@@ -662,15 +686,15 @@ struct EditVmView: View {
                         Text("串口终端 (serial0)").tag("serial0")
                         Text("无 (none)").tag("none")
                     }
-                    Picker("BIOS 固件", selection: $bios) {
+                    Picker("BIOS 固件", selection: $draftBios) {
                         Text("SeaBIOS").tag("seabios")
                         Text("OVMF (UEFI)").tag("ovmf")
                     }
-                    Picker("机型 (Machine)", selection: $machine) {
+                    Picker("机型 (Machine)", selection: $draftMachine) {
                         Text("默认 (i440fx)").tag("i440fx")
                         Text("q35").tag("q35")
                     }
-                    Picker("SCSI 控制器", selection: $scsiHw) {
+                    Picker("SCSI 控制器", selection: $draftScsiHw) {
                         Text("VirtIO SCSI single").tag("virtio-scsi-single")
                         Text("VirtIO SCSI").tag("virtio-scsi-pci")
                         Text("LSI 53C895A").tag("lsi")
@@ -1037,14 +1061,14 @@ struct EditVmView: View {
     private func saveMemoryConfig() async {
         busy = true
         defer { busy = false }
-        let mem = max(256, Int(memoryText) ?? 2048)
+        let mem = max(256, Int(draftMemoryText) ?? 2048)
         var params: [String: String] = ["memory": "\(mem)"]
         if guest.type == .qemu {
-            let minMem = Int(minMemoryText) ?? mem
-            if !balloonEnabled {
+            let minMem = Int(draftMinMemoryText) ?? mem
+            if !draftBalloonEnabled {
                 params["balloon"] = "0"
-            } else if minMem > 0 && minMem < mem {
-                params["balloon"] = "\(minMem)"
+            } else {
+                params["balloon"] = "\(min(max(256, minMem), mem))"
             }
         }
         do {
@@ -1061,11 +1085,11 @@ struct EditVmView: View {
     private func saveCpuConfig() async {
         busy = true
         defer { busy = false }
-        var params: [String: String] = ["cores": "\(cores)"]
+        var params: [String: String] = ["cores": "\(draftCores)"]
         if guest.type == .qemu {
-            params["sockets"] = "\(sockets)"
-            params["cpu"] = cpuType
-            params["numa"] = numa ? "1" : "0"
+            params["sockets"] = "\(draftSockets)"
+            params["cpu"] = draftCpuType
+            params["numa"] = draftNuma ? "1" : "0"
         }
         do {
             try await appState.pveAPI.updateGuestConfig(node: guest.node, type: guest.type, vmid: guest.vmid, params: params)
@@ -1082,10 +1106,10 @@ struct EditVmView: View {
         busy = true
         defer { busy = false }
         var params: [String: String] = [
-            "vga": vga,
-            "bios": bios,
-            "scsihw": scsiHw,
-            "machine": machine == "q35" ? "q35" : "pc"
+            "vga": draftVga,
+            "bios": draftBios,
+            "scsihw": draftScsiHw,
+            "machine": draftMachine == "q35" ? "q35" : "pc"
         ]
         do {
             try await appState.pveAPI.updateGuestConfig(node: guest.node, type: guest.type, vmid: guest.vmid, params: params)
