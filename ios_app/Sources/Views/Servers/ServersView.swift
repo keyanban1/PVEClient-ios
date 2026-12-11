@@ -19,6 +19,7 @@ struct ServerEditView: View {
     @State private var password = ""
     @State private var allowInsecureTls = true
     @State private var showPeerPicker = false
+    @State private var showDeleteConfirm = false
     @State private var validationError: String?
     @State private var saving = false
 
@@ -107,6 +108,22 @@ struct ServerEditView: View {
                             .font(.caption)
                     }
                 }
+
+                if existing != nil {
+                    Section {
+                        Button(role: .destructive) {
+                            showDeleteConfirm = true
+                        } label: {
+                            HStack {
+                                Spacer()
+                                Label("删除此服务器", systemImage: "trash")
+                                    .fontWeight(.semibold)
+                                Spacer()
+                            }
+                        }
+                        .disabled(saving)
+                    }
+                }
             }
             .navigationTitle(existing == nil ? "添加服务器" : "编辑服务器")
             .navigationBarTitleDisplayMode(.inline)
@@ -123,6 +140,17 @@ struct ServerEditView: View {
                 }
             }
             .onAppear { populateIfEditing() }
+            .alert("确认删除服务器「\(existing?.name ?? "")」？", isPresented: $showDeleteConfirm) {
+                Button("确认删除", role: .destructive) {
+                    if let srv = existing {
+                        appState.deleteServer(id: srv.id)
+                        dismiss()
+                    }
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("将同时从系统钥匙串中移除该服务器的认证密钥，此操作不可撤销。")
+            }
             .sheet(isPresented: $showPeerPicker) {
                 NavigationStack {
                     List(appState.tsStatus.peers) { peer in

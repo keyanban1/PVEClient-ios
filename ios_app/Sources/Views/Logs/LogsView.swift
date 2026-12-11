@@ -89,39 +89,50 @@ struct SettingsHubView: View {
                                 if idx > 0 { Divider() }
                                 HStack(spacing: 10) {
                                     Button {
-                                        Task { await appState.selectServer(id: srv.id) }
+                                        editingServer = srv
                                     } label: {
                                         HStack(spacing: 10) {
                                             Image(systemName: isActive ? "checkmark.circle.fill" : "server.rack")
                                                 .foregroundStyle(isActive ? Color.accentColor : Color.secondary)
                                             VStack(alignment: .leading, spacing: 2) {
-                                                Text(srv.name)
-                                                    .font(.subheadline.weight(isActive ? .bold : .medium))
-                                                    .foregroundStyle(.primary)
+                                                HStack(spacing: 6) {
+                                                    Text(srv.name)
+                                                        .font(.subheadline.weight(isActive ? .bold : .medium))
+                                                        .foregroundStyle(.primary)
+                                                    if isActive {
+                                                        Text("当前")
+                                                            .font(.caption2.bold())
+                                                            .foregroundStyle(Color.accentColor)
+                                                            .padding(.horizontal, 6)
+                                                            .padding(.vertical, 1)
+                                                            .background(Color.accentColor.opacity(0.14), in: Capsule())
+                                                    }
+                                                }
                                                 Text(endpointSummary(srv))
                                                     .font(.caption2)
                                                     .foregroundStyle(.secondary)
                                             }
+                                            Spacer()
                                         }
+                                        .contentShape(Rectangle())
                                     }
-                                    Spacer()
-                                    Button("编辑") {
-                                        editingServer = srv
-                                    }
-                                    .font(.caption.weight(.semibold))
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 5)
-                                    .background(AppTheme.cardElevated, in: Capsule())
+                                    .buttonStyle(.plain)
 
-                                    Button(role: .destructive) {
-                                        appState.deleteServer(id: srv.id)
-                                    } label: {
-                                        Image(systemName: "trash")
-                                            .font(.caption)
+                                    if !isActive {
+                                        Button("切换") {
+                                            Task { await appState.selectServer(id: srv.id) }
+                                        }
+                                        .font(.caption.weight(.semibold))
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .background(AppTheme.cardElevated, in: Capsule())
                                     }
-                                    .padding(.leading, 4)
+
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(.secondary)
                                 }
-                                .padding(.vertical, 2)
+                                .padding(.vertical, 3)
                             }
                         }
                     }
