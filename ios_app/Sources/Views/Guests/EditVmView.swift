@@ -14,7 +14,7 @@ struct HardwareDeviceItem: Identifiable, Equatable {
 
         var title: String {
             switch self {
-            case .disk: return "磁盘与光驱"
+            case .disk: return "磁盘与 CD/DVD 驱动器"
             case .unusedDisk: return "未使用磁盘（可永久删除）"
             case .network: return "网络设备"
             case .other: return "PCI / USB / 其他硬件"
@@ -61,7 +61,20 @@ struct EditVmView: View {
     @State private var busy = false
     @State private var alertMessage: String?
 
-    // Editable Options (matching Proxmox VE Options + Compute)
+    // Hardware properties (now managed in Tab 0: 硬件)
+    @State private var sockets = 1
+    @State private var cores = 2
+    @State private var cpuType = "x86-64-v2-AES"
+    @State private var numa = false
+    @State private var memoryText = "2048"
+    @State private var balloonEnabled = true
+    @State private var minMemoryText = "2048"
+    @State private var vga = "std"
+    @State private var machine = "i440fx"
+    @State private var bios = "seabios"
+    @State private var scsiHw = "virtio-scsi-single"
+
+    // VM Options (strictly Tab 1: 选项)
     @State private var vmName = ""
     @State private var tags = ""
     @State private var descriptionText = ""
@@ -76,24 +89,16 @@ struct EditVmView: View {
     @State private var freezeCpu = false
     @State private var localtimeRtc = false
     @State private var protectionLock = false
-    @State private var sockets = 1
-    @State private var cores = 2
-    @State private var cpuType = "x86-64-v2-AES"
-    @State private var numa = false
-    @State private var memoryText = "2048"
-    @State private var balloonEnabled = true
-    @State private var minMemoryText = "2048"
-    @State private var vga = "std"
-    @State private var machine = "i440fx"
-    @State private var bios = "seabios"
     @State private var qemuAgent = false
     @State private var qemuAgentFstrim = false
 
-    init(guest: PveGuest, initialTab: Int = 0) {
-        self.guest = guest
-        self.initialTab = initialTab
-        self._tab = State(initialValue: initialTab)
-    }
+    // Core hardware edit sheets
+    @State private var showEditMemorySheet = false
+    @State private var showEditCpuSheet = false
+    @State private var showEditSystemSheet = false
+
+    // Boot order drag-and-drop sheet
+    @State private var showBootOrderSheet = false
 
     // Delete hardware confirmation
     @State private var pendingDeleteDevice: HardwareDeviceItem?
@@ -104,6 +109,7 @@ struct EditVmView: View {
 
     // Add hardware sheets
     @State private var showAddDiskSheet = false
+    @State private var showAddCdromSheet = false
     @State private var showAddNicSheet = false
     @State private var showIsoSheet = false
 
@@ -114,22 +120,51 @@ struct EditVmView: View {
     @State private var newDiskDiscard = true
     @State private var newDiskSsd = false
 
+    // Add CD/DVD drive fields (supports adding multiple CD/DVD drives!)
+    @State private var newCdBusPrefix = "ide"
+    @State private var newCdSlot = "ide0"
+    @State private var newCdIsoVolid = ""
+
     // Add NIC fields
     @State private var newNicBridge = "vmbr0"
     @State private var newNicModel = "virtio"
     @State private var newNicVlan = ""
     @State private var newNicFirewall = true
 
-    // ISO fields
+    // Edit existing CD/DVD ISO fields
     @State private var isoTargetSlot = "ide2"
     @State private var selectedIsoVolid = ""
     @State private var availableIsos: [String] = []
     @State private var availableBridges: [String] = ["vmbr0"]
 
+    init(guest: PveGuest, initialTab: Int = 0) {
+        self.guest = guest
+        self.initialTab = initialTab
+        self._tab = State(initialValue: initialTab)
+    }
+
     private var diskStoragesForNode: [PveStorage] {
         (appState.snapshot?.storages ?? []).filter {
             $0.node == guest.node && $0.active && $0.content.contains("images")
         }
+    }
+
+    private var freeSlotsForCdBus: [String] {
+        let used = Set(devices.map(\.key))
+        let maxIndex: Int
+        switch newCdBusPrefix {
+        case "ide": maxIndex = 4
+        case "sata": maxIndex = 6
+        default: maxIndex = 16
+        }
+        return (0..<maxIndex).map { "\(newCdBusPrefix)\($0)" }.filter { !used.contains($0) }
+    }
+
+    private var parsedBootOrderList: [String] {
+        guard let range = bootOrder.range(of: "order=") else { return [] }
+        let after = bootOrder[range.upperBound...]
+        let listPart = after.split(separator: ",").first ?? after
+        return listPart.split(separator: ";").map(String.init).filter { !$0.isEmpty }
     }
 
     var body: some View {
@@ -173,15 +208,15 @@ struct EditVmView: View {
                             Label("添加硬盘", systemImage: "internaldrive.fill")
                         }
                         Button {
+                            prepareAddCdrom()
+                            showAddCdromSheet = true
+                        } label: {
+                            Label("添加 CD/DVD 驱动器", systemImage: "opticaldisc")
+                        }
+                        Button {
                             showAddNicSheet = true
                         } label: {
                             Label("添加网卡", systemImage: "network")
-                        }
-                        Button {
-                            isoTargetSlot = devices.first(where: \.isCdrom)?.key ?? "ide2"
-                            showIsoSheet = true
-                        } label: {
-                            Label("挂载 / 更换 ISO", systemImage: "opticaldisc")
                         }
                     } label: {
                         Label("添加硬件", systemImage: "plus.circle.fill")
@@ -211,18 +246,19 @@ struct EditVmView: View {
         } message: {
             Text(deleteDialogMessage)
         }
-        .sheet(item: $resizingDevice) { dev in
-            resizeSheet(dev)
+        .sheet(isPresented: $showEditMemorySheet) { editMemorySheet }
+        .sheet(isPresented: $showEditCpuSheet) { editCpuSheet }
+        .sheet(isPresented: $showEditSystemSheet) { editSystemSheet }
+        .sheet(isPresented: $showBootOrderSheet) {
+            BootOrderEditorSheet(devices: devices, currentBootConfig: bootOrder) { newOrder in
+                await saveBootOrder(newOrder)
+            }
         }
-        .sheet(isPresented: $showAddDiskSheet) {
-            addDiskSheet
-        }
-        .sheet(isPresented: $showAddNicSheet) {
-            addNicSheet
-        }
-        .sheet(isPresented: $showIsoSheet) {
-            isoMountSheet
-        }
+        .sheet(item: $resizingDevice) { dev in resizeSheet(dev) }
+        .sheet(isPresented: $showAddDiskSheet) { addDiskSheet }
+        .sheet(isPresented: $showAddCdromSheet) { addCdromSheet }
+        .sheet(isPresented: $showAddNicSheet) { addNicSheet }
+        .sheet(isPresented: $showIsoSheet) { isoMountSheet }
         .alert("提示", isPresented: Binding(get: { alertMessage != nil }, set: { if !$0 { alertMessage = nil } })) {
             Button("好", role: .cancel) {}
         } message: {
@@ -230,7 +266,7 @@ struct EditVmView: View {
         }
     }
 
-    // MARK: - Tab 0: Hardware Manager
+    // MARK: - Tab 0: Hardware Manager (Memory, CPU, Display, System, Disks, Multiple CD/DVDs, NICs, PCI/USB)
 
     private var hardwareTab: some View {
         ScrollView {
@@ -238,7 +274,7 @@ struct EditVmView: View {
                 if guest.isRunning {
                     HStack(spacing: 8) {
                         Image(systemName: "info.circle.fill").foregroundStyle(.blue)
-                        Text("虚拟机运行中，部分硬件修改会在下次重启后生效（橙色标记为待生效）。")
+                        Text("虚拟机运行中，部分硬件修改会在下次重启后生效。")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -246,6 +282,44 @@ struct EditVmView: View {
                     .pveCard(padding: 12, cornerRadius: 14)
                 }
 
+                // Core Compute & Display Hardware (matching Proxmox VE Hardware tab)
+                SectionLabelRow(title: "核心硬件（点击修改）")
+                VStack(spacing: 10) {
+                    coreHardwareRow(
+                        icon: "memorychip",
+                        tint: .teal,
+                        title: "内存 (Memory)",
+                        detail: balloonEnabled
+                            ? "\(memoryText) MiB · 气球最小 \(minMemoryText) MiB"
+                            : "\(memoryText) MiB · 已禁用气球"
+                    ) {
+                        showEditMemorySheet = true
+                    }
+
+                    coreHardwareRow(
+                        icon: "cpu",
+                        tint: .blue,
+                        title: "处理器 (Processors)",
+                        detail: guest.type == .qemu
+                            ? "\(sockets * cores) vCPU (\(sockets) 插槽 × \(cores) 核) · \(cpuType)\(numa ? " · NUMA" : "")"
+                            : "\(cores) 核"
+                    ) {
+                        showEditCpuSheet = true
+                    }
+
+                    if guest.type == .qemu {
+                        coreHardwareRow(
+                            icon: "display",
+                            tint: .indigo,
+                            title: "显示 / 显卡 (Display)",
+                            detail: "\(vgaDisplayLabel(vga)) · BIOS: \(bios.uppercased()) · 机型: \(machine)"
+                        ) {
+                            showEditSystemSheet = true
+                        }
+                    }
+                }
+
+                // Dynamic Hardware Devices
                 ForEach([HardwareDeviceItem.Category.disk, .unusedDisk, .network, .other], id: \.rawValue) { cat in
                     let items = devices.filter { $0.category == cat }
                     if !items.isEmpty {
@@ -263,6 +337,36 @@ struct EditVmView: View {
         .refreshable { await loadAll() }
     }
 
+    private func coreHardwareRow(icon: String, tint: Color, title: String, detail: String, onTap: @escaping () -> Void) -> some View {
+        Button(action: onTap) {
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(tint.opacity(0.16))
+                        .frame(width: 36, height: 36)
+                    Image(systemName: icon)
+                        .font(.subheadline)
+                        .foregroundStyle(tint)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                    Text(detail)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .pveCard(padding: 13, cornerRadius: 16)
+        }
+        .buttonStyle(.plain)
+    }
+
     private func hardwareRowCard(_ item: HardwareDeviceItem) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
@@ -275,8 +379,18 @@ struct EditVmView: View {
                         .foregroundStyle(item.tint)
                 }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(item.key)
-                        .font(.subheadline.bold().monospaced())
+                    HStack(spacing: 6) {
+                        Text(item.key)
+                            .font(.subheadline.bold().monospaced())
+                        if item.isCdrom {
+                            Text("CD/DVD")
+                                .font(.caption2.bold())
+                                .foregroundStyle(.blue)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1)
+                                .background(Color.blue.opacity(0.15), in: Capsule())
+                        }
+                    }
                     Text(item.value)
                         .font(.caption2.monospaced())
                         .foregroundStyle(.secondary)
@@ -302,6 +416,7 @@ struct EditVmView: View {
                 if item.isCdrom {
                     Button {
                         isoTargetSlot = item.key
+                        selectedIsoVolid = extractIsoFromCdromValue(item.value)
                         showIsoSheet = true
                     } label: {
                         Label("更换/弹出 ISO", systemImage: "opticaldisc")
@@ -331,11 +446,11 @@ struct EditVmView: View {
         .pveCard(padding: 13, cornerRadius: 16)
     }
 
-    // MARK: - Tab 1: General & Compute Options
+    // MARK: - Tab 1: VM Options (Strictly Proxmox VE Options + Drag-to-Reorder Boot Order)
 
     private var optionsTab: some View {
         Form {
-            Section("常规与启动选项 (Options)") {
+            Section("常规与启动 (Options)") {
                 TextField("名称", text: $vmName)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
@@ -351,7 +466,44 @@ struct EditVmView: View {
             }
 
             if guest.type == .qemu {
-                Section("引导与固件选项") {
+                Section {
+                    Button {
+                        showBootOrderSheet = true
+                    } label: {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Label("引导顺序 (Boot Order)", systemImage: "arrow.up.arrow.down")
+                                    .foregroundStyle(.primary)
+                                Spacer()
+                                Text("拖动排序")
+                                    .font(.caption)
+                                    .foregroundStyle(Color.accentColor)
+                                Image(systemName: "chevron.right")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                            if parsedBootOrderList.isEmpty {
+                                Text("默认引导顺序（点击自定义）")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            } else {
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    HStack(spacing: 6) {
+                                        ForEach(Array(parsedBootOrderList.enumerated()), id: \.offset) { idx, key in
+                                            Text("\(idx + 1). \(key)")
+                                                .font(.caption2.bold().monospaced())
+                                                .foregroundStyle(.primary)
+                                                .padding(.horizontal, 8)
+                                                .padding(.vertical, 4)
+                                                .background(AppTheme.cardElevated, in: Capsule())
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+
                     Picker("操作系统类型 (OS Type)", selection: $osType) {
                         Text("Linux 6.x - 2.6 (l26)").tag("l26")
                         Text("Windows 11 / 2022").tag("win11")
@@ -361,9 +513,6 @@ struct EditVmView: View {
                         Text("Solaris").tag("solaris")
                         Text("其他 (other)").tag("other")
                     }
-                    TextField("引导顺序（如 order=scsi0;ide2;net0）", text: $bootOrder)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
                     Toggle("使用平板指针 (Tablet · 推荐 noVNC 开启)", isOn: $tabletPointer)
                     Toggle("RTC 使用本地时间 (Windows 推荐)", isOn: $localtimeRtc)
                     Toggle("ACPI 支持", isOn: $acpiEnabled)
@@ -378,70 +527,10 @@ struct EditVmView: View {
                     if qemuAgent {
                         Toggle("克隆磁盘后自动 fstrim", isOn: $qemuAgentFstrim)
                     }
-                }
-            }
-
-            Section("CPU 配置") {
-                if guest.type == .qemu {
-                    Stepper("插槽数 (Sockets)：\(sockets)", value: $sockets, in: 1...4)
-                }
-                Stepper("核心数 (Cores)：\(cores)", value: $cores, in: 1...64)
-                if guest.type == .qemu {
-                    Picker("CPU 类别", selection: $cpuType) {
-                        Text("x86-64-v2-AES").tag("x86-64-v2-AES")
-                        Text("host（宿主机直通）").tag("host")
-                        Text("x86-64-v3").tag("x86-64-v3")
-                        Text("kvm64").tag("kvm64")
-                        Text("qemu64").tag("qemu64")
-                    }
-                    Toggle("启用 NUMA", isOn: $numa)
-                }
-            }
-
-            Section("内存配置") {
-                HStack {
-                    Text("内存 (MiB)")
-                    Spacer()
-                    TextField("2048", text: $memoryText)
-                        .keyboardType(.numberPad)
-                        .multilineTextAlignment(.trailing)
-                        .frame(width: 90)
-                    Text("MB").foregroundStyle(.secondary)
-                }
-                if guest.type == .qemu {
-                    Toggle("启用 Ballooning 内存气球", isOn: $balloonEnabled)
-                    if balloonEnabled {
-                        HStack {
-                            Text("最小内存 (MiB)")
-                            Spacer()
-                            TextField("2048", text: $minMemoryText)
-                                .keyboardType(.numberPad)
-                                .multilineTextAlignment(.trailing)
-                                .frame(width: 90)
-                            Text("MB").foregroundStyle(.secondary)
-                        }
-                    }
-                }
-            }
-
-            if guest.type == .qemu {
-                Section("显示与系统") {
-                    Picker("显卡 (Display)", selection: $vga) {
-                        Text("默认 (std)").tag("std")
-                        Text("VirtIO-GPU").tag("virtio")
-                        Text("SPICE (qxl)").tag("qxl")
-                        Text("VMware (vmware)").tag("vmware")
-                        Text("串口终端 (serial0)").tag("serial0")
-                        Text("无 (none)").tag("none")
-                    }
-                    Picker("机型 (Machine)", selection: $machine) {
-                        Text("默认 (i440fx)").tag("i440fx")
-                        Text("q35").tag("q35")
-                    }
-                    Picker("BIOS", selection: $bios) {
-                        Text("SeaBIOS").tag("seabios")
-                        Text("OVMF (UEFI)").tag("ovmf")
-                    }
+                } header: {
+                    Text("引导与系统行为")
+                } footer: {
+                    Text("引导顺序仅支持通过拖动列表调整优先级与勾选启用设备。")
                 }
             }
 
@@ -460,7 +549,154 @@ struct EditVmView: View {
         }
     }
 
-    // MARK: - Sub-Sheets (Resize / Add Disk / Add NIC / ISO)
+    // MARK: - Hardware Edit Sheets (Memory / CPU / Display+System)
+
+    private var editMemorySheet: some View {
+        NavigationStack {
+            Form {
+                Section("内存配置") {
+                    HStack {
+                        Text("内存大小 (MiB)")
+                        Spacer()
+                        TextField("2048", text: $memoryText)
+                            .keyboardType(.numberPad)
+                            .multilineTextAlignment(.trailing)
+                            .frame(width: 90)
+                        Text("MB").foregroundStyle(.secondary)
+                    }
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach([1024, 2048, 4096, 8192, 16384, 32768], id: \.self) { mb in
+                                Button("\(mb / 1024)G") {
+                                    memoryText = "\(mb)"
+                                    minMemoryText = "\(mb)"
+                                }
+                                .buttonStyle(.bordered)
+                                .tint(memoryText == "\(mb)" ? .accentColor : .secondary)
+                                .controlSize(.small)
+                            }
+                        }
+                    }
+                    if guest.type == .qemu {
+                        Toggle("启用 Ballooning 内存气球", isOn: $balloonEnabled)
+                        if balloonEnabled {
+                            HStack {
+                                Text("最小内存 (MiB)")
+                                Spacer()
+                                TextField("2048", text: $minMemoryText)
+                                    .keyboardType(.numberPad)
+                                    .multilineTextAlignment(.trailing)
+                                    .frame(width: 90)
+                                Text("MB").foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+                Section {
+                    Button("保存内存配置") {
+                        Task { await saveMemoryConfig() }
+                    }
+                    .bold()
+                    .disabled(busy)
+                }
+            }
+            .navigationTitle("编辑内存")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("取消") { showEditMemorySheet = false }
+                }
+            }
+        }
+        .presentationDetents([.medium])
+    }
+
+    private var editCpuSheet: some View {
+        NavigationStack {
+            Form {
+                Section("处理器配置") {
+                    if guest.type == .qemu {
+                        Stepper("插槽数 (Sockets)：\(sockets)", value: $sockets, in: 1...4)
+                    }
+                    Stepper("核心数 (Cores)：\(cores)", value: $cores, in: 1...64)
+                    LabeledContent("总 vCPU", value: "\(guest.type == .qemu ? sockets * cores : cores) 核")
+                    if guest.type == .qemu {
+                        Picker("CPU 类别", selection: $cpuType) {
+                            Text("x86-64-v2-AES").tag("x86-64-v2-AES")
+                            Text("host（宿主机直通）").tag("host")
+                            Text("x86-64-v3").tag("x86-64-v3")
+                            Text("kvm64").tag("kvm64")
+                            Text("qemu64").tag("qemu64")
+                        }
+                        Toggle("启用 NUMA", isOn: $numa)
+                    }
+                }
+                Section {
+                    Button("保存处理器配置") {
+                        Task { await saveCpuConfig() }
+                    }
+                    .bold()
+                    .disabled(busy)
+                }
+            }
+            .navigationTitle("编辑处理器 (CPU)")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("取消") { showEditCpuSheet = false }
+                }
+            }
+        }
+        .presentationDetents([.medium])
+    }
+
+    private var editSystemSheet: some View {
+        NavigationStack {
+            Form {
+                Section("显示与系统硬件") {
+                    Picker("显卡 (Display)", selection: $vga) {
+                        Text("默认 (std)").tag("std")
+                        Text("VirtIO-GPU (virtio)").tag("virtio")
+                        Text("SPICE (qxl)").tag("qxl")
+                        Text("VMware (vmware)").tag("vmware")
+                        Text("串口终端 (serial0)").tag("serial0")
+                        Text("无 (none)").tag("none")
+                    }
+                    Picker("BIOS 固件", selection: $bios) {
+                        Text("SeaBIOS").tag("seabios")
+                        Text("OVMF (UEFI)").tag("ovmf")
+                    }
+                    Picker("机型 (Machine)", selection: $machine) {
+                        Text("默认 (i440fx)").tag("i440fx")
+                        Text("q35").tag("q35")
+                    }
+                    Picker("SCSI 控制器", selection: $scsiHw) {
+                        Text("VirtIO SCSI single").tag("virtio-scsi-single")
+                        Text("VirtIO SCSI").tag("virtio-scsi-pci")
+                        Text("LSI 53C895A").tag("lsi")
+                        Text("MegaRAID SAS").tag("megasas")
+                    }
+                }
+                Section {
+                    Button("保存显卡与系统配置") {
+                        Task { await saveSystemConfig() }
+                    }
+                    .bold()
+                    .disabled(busy)
+                }
+            }
+            .navigationTitle("编辑显示与系统硬件")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("取消") { showEditSystemSheet = false }
+                }
+            }
+        }
+        .presentationDetents([.medium])
+    }
+
+    // MARK: - Add Hardware / Resize / ISO Sheets
 
     private func resizeSheet(_ dev: HardwareDeviceItem) -> some View {
         NavigationStack {
@@ -551,6 +787,57 @@ struct EditVmView: View {
         .presentationDetents([.medium, .large])
     }
 
+    private var addCdromSheet: some View {
+        NavigationStack {
+            Form {
+                Section("新增 CD/DVD 驱动器（支持挂载多个）") {
+                    Picker("总线类型", selection: $newCdBusPrefix) {
+                        Text("IDE (ide0~ide3)").tag("ide")
+                        Text("SATA (sata0~sata5)").tag("sata")
+                        Text("SCSI (scsi0~scsi15)").tag("scsi")
+                    }
+                    .onChange(of: newCdBusPrefix) { _ in
+                        newCdSlot = freeSlotsForCdBus.first ?? ""
+                    }
+
+                    if freeSlotsForCdBus.isEmpty {
+                        Text("该总线已无空闲槽位，请切换其他总线")
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                    } else {
+                        Picker("空闲槽位", selection: $newCdSlot) {
+                            ForEach(freeSlotsForCdBus, id: \.self) { slot in
+                                Text(slot).tag(slot)
+                            }
+                        }
+                    }
+
+                    Picker("挂载 ISO 镜像", selection: $newCdIsoVolid) {
+                        Text("不挂载镜像（空光驱）").tag("")
+                        ForEach(availableIsos, id: \.self) { iso in
+                            Text(iso.components(separatedBy: "/").last ?? iso).tag(iso)
+                        }
+                    }
+                }
+                Section {
+                    Button("添加 CD/DVD 驱动器 (\(newCdSlot))") {
+                        Task { await executeAddCdrom() }
+                    }
+                    .bold()
+                    .disabled(busy || newCdSlot.isEmpty)
+                }
+            }
+            .navigationTitle("添加 CD/DVD 驱动器")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("取消") { showAddCdromSheet = false }
+                }
+            }
+        }
+        .presentationDetents([.medium])
+    }
+
     private var addNicSheet: some View {
         NavigationStack {
             Form {
@@ -608,7 +895,7 @@ struct EditVmView: View {
                     .disabled(busy)
                 }
             }
-            .navigationTitle("光驱与 ISO")
+            .navigationTitle("更换 / 弹出 ISO")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -619,16 +906,29 @@ struct EditVmView: View {
         .presentationDetents([.medium])
     }
 
-    // MARK: - Actions & Config Parsing
+    // MARK: - Helpers & Actions
+
+    private func vgaDisplayLabel(_ code: String) -> String {
+        switch code {
+        case "std": return "默认 (Standard VGA)"
+        case "virtio": return "VirtIO-GPU"
+        case "qxl": return "SPICE (qxl)"
+        case "vmware": return "VMware"
+        case "serial0": return "串口终端"
+        case "none": return "无显卡"
+        default: return code
+        }
+    }
+
+    private func extractIsoFromCdromValue(_ val: String) -> String {
+        let first = val.split(separator: ",").first.map(String.init) ?? ""
+        return (first == "none" || first == "cdrom") ? "" : first
+    }
 
     private var deleteDialogTitle: String {
         guard let dev = pendingDeleteDevice else { return "确认删除" }
-        if dev.category == .unusedDisk {
-            return "永久删除未使用磁盘 \(dev.key)？"
-        }
-        if dev.category == .disk && !dev.isCdrom {
-            return "分离磁盘 \(dev.key)？"
-        }
+        if dev.category == .unusedDisk { return "永久删除未使用磁盘 \(dev.key)？" }
+        if dev.category == .disk && !dev.isCdrom { return "分离磁盘 \(dev.key)？" }
         return "确认删除硬件 \(dev.key)？"
     }
 
@@ -703,6 +1003,7 @@ struct EditVmView: View {
         let rawMachine = cfg["machine"] as? String ?? "i440fx"
         machine = rawMachine.contains("q35") ? "q35" : "i440fx"
         bios = cfg["bios"] as? String ?? "seabios"
+        scsiHw = cfg["scsihw"] as? String ?? "virtio-scsi-single"
         let agentStr = "\(cfg["agent"] ?? "")"
         qemuAgent = agentStr == "1" || agentStr.contains("enabled=1")
         qemuAgentFstrim = agentStr.contains("fstrim_cloned_disks=1")
@@ -733,14 +1034,89 @@ struct EditVmView: View {
         devices = parsed
     }
 
+    private func saveMemoryConfig() async {
+        busy = true
+        defer { busy = false }
+        let mem = max(256, Int(memoryText) ?? 2048)
+        var params: [String: String] = ["memory": "\(mem)"]
+        if guest.type == .qemu {
+            let minMem = Int(minMemoryText) ?? mem
+            if !balloonEnabled {
+                params["balloon"] = "0"
+            } else if minMem > 0 && minMem < mem {
+                params["balloon"] = "\(minMem)"
+            }
+        }
+        do {
+            try await appState.pveAPI.updateGuestConfig(node: guest.node, type: guest.type, vmid: guest.vmid, params: params)
+            showEditMemorySheet = false
+            await loadAll()
+            await appState.refreshCluster()
+            alertMessage = "内存配置已更新。"
+        } catch {
+            alertMessage = "更新内存失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func saveCpuConfig() async {
+        busy = true
+        defer { busy = false }
+        var params: [String: String] = ["cores": "\(cores)"]
+        if guest.type == .qemu {
+            params["sockets"] = "\(sockets)"
+            params["cpu"] = cpuType
+            params["numa"] = numa ? "1" : "0"
+        }
+        do {
+            try await appState.pveAPI.updateGuestConfig(node: guest.node, type: guest.type, vmid: guest.vmid, params: params)
+            showEditCpuSheet = false
+            await loadAll()
+            await appState.refreshCluster()
+            alertMessage = "处理器配置已更新。"
+        } catch {
+            alertMessage = "更新处理器失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func saveSystemConfig() async {
+        busy = true
+        defer { busy = false }
+        var params: [String: String] = [
+            "vga": vga,
+            "bios": bios,
+            "scsihw": scsiHw,
+            "machine": machine == "q35" ? "q35" : "pc"
+        ]
+        do {
+            try await appState.pveAPI.updateGuestConfig(node: guest.node, type: guest.type, vmid: guest.vmid, params: params)
+            showEditSystemSheet = false
+            await loadAll()
+            alertMessage = "显卡与系统硬件配置已更新。"
+        } catch {
+            alertMessage = "更新失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func saveBootOrder(_ orderStr: String) async {
+        guard !orderStr.isEmpty else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            try await appState.pveAPI.updateGuestConfig(node: guest.node, type: guest.type, vmid: guest.vmid, params: ["boot": orderStr])
+            bootOrder = orderStr
+            await loadAll()
+            alertMessage = "引导顺序已更新为 \(orderStr)。"
+        } catch {
+            alertMessage = "保存引导顺序失败：\(error.localizedDescription)"
+        }
+    }
+
     private func saveOptions() async {
         busy = true
         defer { busy = false }
         var params: [String: String] = [
             "onboot": onBoot ? "1" : "0",
-            "protection": protectionLock ? "1" : "0",
-            "cores": "\(cores)",
-            "memory": "\(max(256, Int(memoryText) ?? 2048))"
+            "protection": protectionLock ? "1" : "0"
         ]
         if !startupOrder.trimmingCharacters(in: .whitespaces).isEmpty {
             params["startup"] = startupOrder.trimmingCharacters(in: .whitespaces)
@@ -750,32 +1126,16 @@ struct EditVmView: View {
                 params["name"] = vmName.trimmingCharacters(in: .whitespaces)
             }
             params["ostype"] = osType
-            if !bootOrder.trimmingCharacters(in: .whitespaces).isEmpty {
-                params["boot"] = bootOrder.trimmingCharacters(in: .whitespaces)
-            }
             params["tablet"] = tabletPointer ? "1" : "0"
             params["hotplug"] = hotplug
             params["acpi"] = acpiEnabled ? "1" : "0"
             params["kvm"] = kvmEnabled ? "1" : "0"
             params["freeze"] = freezeCpu ? "1" : "0"
             params["localtime"] = localtimeRtc ? "1" : "0"
-            params["sockets"] = "\(sockets)"
-            params["cpu"] = cpuType
-            params["numa"] = numa ? "1" : "0"
-            params["vga"] = vga
-            params["bios"] = bios
-            if machine == "q35" { params["machine"] = "q35" }
             if qemuAgent {
                 params["agent"] = qemuAgentFstrim ? "enabled=1,fstrim_cloned_disks=1" : "enabled=1"
             } else {
                 params["agent"] = "0"
-            }
-            let mem = max(256, Int(memoryText) ?? 2048)
-            let minMem = Int(minMemoryText) ?? mem
-            if !balloonEnabled {
-                params["balloon"] = "0"
-            } else if minMem > 0 && minMem < mem {
-                params["balloon"] = "\(minMem)"
             }
         } else {
             if !vmName.trimmingCharacters(in: .whitespaces).isEmpty {
@@ -793,7 +1153,7 @@ struct EditVmView: View {
             try await appState.pveAPI.updateGuestConfig(node: guest.node, type: guest.type, vmid: guest.vmid, params: params)
             await loadAll()
             await appState.refreshCluster()
-            alertMessage = "配置已保存（部分硬件项需重启生效）。"
+            alertMessage = "选项已保存。"
         } catch {
             alertMessage = "保存失败：\(error.localizedDescription)"
         }
@@ -805,9 +1165,7 @@ struct EditVmView: View {
         do {
             try await appState.pveAPI.deleteGuestHardware(node: guest.node, type: guest.type, vmid: guest.vmid, keys: [dev.key])
             await loadAll()
-            alertMessage = dev.category == .unusedDisk
-                ? "已永久删除磁盘 \(dev.key)。"
-                : "已移除硬件 \(dev.key)。"
+            alertMessage = dev.category == .unusedDisk ? "已永久删除磁盘 \(dev.key)。" : "已移除硬件 \(dev.key)。"
         } catch {
             alertMessage = "删除硬件失败：\(error.localizedDescription)"
         }
@@ -831,6 +1189,15 @@ struct EditVmView: View {
         if newDiskStorage.isEmpty, let first = diskStoragesForNode.first {
             newDiskStorage = first.storage
         }
+    }
+
+    private func prepareAddCdrom() {
+        newCdBusPrefix = "ide"
+        if freeSlotsForCdBus.isEmpty {
+            newCdBusPrefix = "sata"
+        }
+        newCdSlot = freeSlotsForCdBus.first ?? ""
+        newCdIsoVolid = ""
     }
 
     private func nextFreeSlot(prefix: String) -> String {
@@ -863,6 +1230,26 @@ struct EditVmView: View {
             alertMessage = "已添加硬盘 \(slot) (\(sizeGB) GB)。"
         } catch {
             alertMessage = "添加硬盘失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func executeAddCdrom() async {
+        guard !newCdSlot.isEmpty else { return }
+        let value = newCdIsoVolid.isEmpty ? "none,media=cdrom" : "\(newCdIsoVolid),media=cdrom"
+        busy = true
+        defer { busy = false }
+        do {
+            try await appState.pveAPI.updateGuestConfig(
+                node: guest.node,
+                type: guest.type,
+                vmid: guest.vmid,
+                params: [newCdSlot: value]
+            )
+            showAddCdromSheet = false
+            await loadAll()
+            alertMessage = "已添加 CD/DVD 驱动器 \(newCdSlot)。"
+        } catch {
+            alertMessage = "添加光驱失败：\(error.localizedDescription)"
         }
     }
 

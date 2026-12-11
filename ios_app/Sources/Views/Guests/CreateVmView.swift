@@ -20,6 +20,8 @@ struct CreateVmView: View {
     @State private var mediaMode = "iso" // iso | cdrom | none
     @State private var selectedIso = ""
     @State private var osType = "l26"
+    @State private var addVirtioDriverDrive = false
+    @State private var selectedVirtioIso = ""
 
     // 3. System
     @State private var vga = "std"
@@ -215,12 +217,33 @@ struct CreateVmView: View {
                         }
                     }
                     .onChange(of: osType) { newOS in
+                        if newOS.hasPrefix("win") {
+                            addVirtioDriverDrive = true
+                            autoPickVirtioIsoIfEmpty()
+                        } else {
+                            addVirtioDriverDrive = false
+                        }
                         if newOS == "win11" {
                             machine = "q35"
                             bios = "ovmf"
                             addEfiDisk = true
                             preEnrolledKeys = true
                             addTpm = true
+                        }
+                    }
+
+                    if osType.hasPrefix("win") {
+                        Toggle("为 VirtIO 驱动程序添加额外驱动器", isOn: $addVirtioDriverDrive)
+                            .onChange(of: addVirtioDriverDrive) { enabled in
+                                if enabled { autoPickVirtioIsoIfEmpty() }
+                            }
+                        if addVirtioDriverDrive {
+                            Picker("VirtIO 驱动镜像 (ide0)", selection: $selectedVirtioIso) {
+                                Text("暂不挂载镜像（空光驱）").tag("")
+                                ForEach(availableIsos, id: \.self) { iso in
+                                    Text(shortIsoName(iso)).tag(iso)
+                                }
+                            }
                         }
                     }
 
@@ -512,6 +535,9 @@ struct CreateVmView: View {
         async let bridgesTask = appState.pveAPI.fetchNodeBridges(node: selectedNode)
         availableIsos = await isosTask
         availableBridges = await bridgesTask
+        if osType.hasPrefix("win") && addVirtioDriverDrive {
+            autoPickVirtioIsoIfEmpty()
+        }
         if !availableBridges.contains(selectedBridge), let firstBr = availableBridges.first {
             selectedBridge = firstBr
         }
@@ -549,6 +575,8 @@ struct CreateVmView: View {
             mediaMode: mediaMode,
             isoVolid: selectedIso,
             osType: osType,
+            addVirtioDriverDrive: addVirtioDriverDrive,
+            virtioIsoVolid: selectedVirtioIso,
             vga: vga,
             machine: machine,
             bios: bios,
@@ -602,5 +630,12 @@ struct CreateVmView: View {
 
     private func shortIsoName(_ volid: String) -> String {
         volid.components(separatedBy: "/").last ?? volid
+    }
+
+    private func autoPickVirtioIsoIfEmpty() {
+        guard selectedVirtioIso.isEmpty else { return }
+        if let match = availableIsos.first(where: { $0.localizedCaseInsensitiveContains("virtio") }) {
+            selectedVirtioIso = match
+        }
     }
 }

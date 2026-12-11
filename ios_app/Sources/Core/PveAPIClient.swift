@@ -169,6 +169,8 @@ final class PveAPIClient {
         var mediaMode: String = "iso" // iso | cdrom | none
         var isoVolid: String = ""
         var osType: String = "l26"
+        var addVirtioDriverDrive: Bool = false
+        var virtioIsoVolid: String = ""
 
         // System
         var vga: String = "std"
@@ -252,6 +254,16 @@ final class PveAPIClient {
             form["ide2"] = "cdrom,media=cdrom"
         default:
             form["ide2"] = "none,media=cdrom"
+        }
+
+        // Additional VirtIO Driver CD/DVD Drive for Windows guests
+        if cfg.osType.hasPrefix("win") && cfg.addVirtioDriverDrive {
+            let virtioSlot = (cfg.addDisk && cfg.diskBus == "ide0") ? "ide1" : "ide0"
+            if !cfg.virtioIsoVolid.isEmpty {
+                form[virtioSlot] = "\(cfg.virtioIsoVolid),media=cdrom"
+            } else {
+                form[virtioSlot] = "none,media=cdrom"
+            }
         }
 
         // UEFI EFI Disk
