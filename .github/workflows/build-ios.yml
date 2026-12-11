@@ -19,10 +19,10 @@ jobs:
     name: Build Native SwiftUI iOS IPA (arm64)
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - name: Setup Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v6
         with:
           go-version: '1.24'
           cache: true
@@ -74,7 +74,7 @@ jobs:
           ls -lh NodePilot-ios-unsigned.ipa
 
       - name: Upload unsigned IPA artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: NodePilot-ios-unsigned-ipa
           path: ios_app/NodePilot-ios-unsigned.ipa
