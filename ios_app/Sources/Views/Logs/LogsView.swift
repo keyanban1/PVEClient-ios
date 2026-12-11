@@ -529,7 +529,6 @@ struct LogsCenterView: View {
         try? await appState.bridge.clearGoLogs()
         exportURL = nil
         await reloadLogs()
-        statusBanner = "已清空全部 iOS 与 Go 内核日志。"
     }
 
     private func colorFor(_ level: LogLevel) -> Color {
