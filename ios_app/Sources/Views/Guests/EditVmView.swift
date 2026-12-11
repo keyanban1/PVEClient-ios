@@ -52,19 +52,30 @@ struct HardwareDeviceItem: Identifiable, Equatable {
 struct EditVmView: View {
     @EnvironmentObject var appState: AppState
     let guest: PveGuest
+    let initialTab: Int
 
-    @State private var tab = 0 // 0 = 硬件管理, 1 = 常规与计算配置
+    @State private var tab: Int
     @State private var rawConfig: [String: Any] = [:]
     @State private var devices: [HardwareDeviceItem] = []
     @State private var loading = true
     @State private var busy = false
     @State private var alertMessage: String?
 
-    // Editable options
+    // Editable Options (matching Proxmox VE Options + Compute)
     @State private var vmName = ""
     @State private var tags = ""
     @State private var descriptionText = ""
     @State private var onBoot = false
+    @State private var startupOrder = ""
+    @State private var osType = "l26"
+    @State private var bootOrder = ""
+    @State private var tabletPointer = true
+    @State private var hotplug = "disk,network,usb"
+    @State private var acpiEnabled = true
+    @State private var kvmEnabled = true
+    @State private var freezeCpu = false
+    @State private var localtimeRtc = false
+    @State private var protectionLock = false
     @State private var sockets = 1
     @State private var cores = 2
     @State private var cpuType = "x86-64-v2-AES"
@@ -76,6 +87,13 @@ struct EditVmView: View {
     @State private var machine = "i440fx"
     @State private var bios = "seabios"
     @State private var qemuAgent = false
+    @State private var qemuAgentFstrim = false
+
+    init(guest: PveGuest, initialTab: Int = 0) {
+        self.guest = guest
+        self.initialTab = initialTab
+        self._tab = State(initialValue: initialTab)
+    }
 
     // Delete hardware confirmation
     @State private var pendingDeleteDevice: HardwareDeviceItem?
@@ -117,15 +135,21 @@ struct EditVmView: View {
     var body: some View {
         VStack(spacing: 0) {
             Picker("编辑分区", selection: $tab) {
-                Text("硬件管理 (\(devices.count))").tag(0)
-                Text("常规与计算配置").tag(1)
+                Text("硬件").tag(0)
+                Text("选项").tag(1)
+                Text("快照").tag(2)
+                Text("备份").tag(3)
             }
             .pickerStyle(.segmented)
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
             .background(AppTheme.canvas)
 
-            if loading {
+            if tab == 2 {
+                GuestSnapshotsSectionView(guest: guest)
+            } else if tab == 3 {
+                GuestBackupsSectionView(guest: guest)
+            } else if loading {
                 Spacer()
                 ProgressView("正在读取虚拟机配置…")
                 Spacer()
@@ -311,15 +335,50 @@ struct EditVmView: View {
 
     private var optionsTab: some View {
         Form {
-            Section("基本选项") {
-                TextField("虚拟机名称", text: $vmName)
+            Section("常规与启动选项 (Options)") {
+                TextField("名称", text: $vmName)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                 TextField("标签 Tags（分号分隔）", text: $tags)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                 TextField("备注", text: $descriptionText)
-                Toggle("宿主机开机自启 (onboot)", isOn: $onBoot)
+                Toggle("开机自启动 (Start at boot)", isOn: $onBoot)
+                TextField("启动/关机顺序（如 order=1,up=30）", text: $startupOrder)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                Toggle("删除保护 (Protection)", isOn: $protectionLock)
+            }
+
+            if guest.type == .qemu {
+                Section("引导与固件选项") {
+                    Picker("操作系统类型 (OS Type)", selection: $osType) {
+                        Text("Linux 6.x - 2.6 (l26)").tag("l26")
+                        Text("Windows 11 / 2022").tag("win11")
+                        Text("Windows 10 / 2019").tag("win10")
+                        Text("Windows 8 / 2012").tag("win8")
+                        Text("Windows 7 / 2008r2").tag("win7")
+                        Text("Solaris").tag("solaris")
+                        Text("其他 (other)").tag("other")
+                    }
+                    TextField("引导顺序（如 order=scsi0;ide2;net0）", text: $bootOrder)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    Toggle("使用平板指针 (Tablet · 推荐 noVNC 开启)", isOn: $tabletPointer)
+                    Toggle("RTC 使用本地时间 (Windows 推荐)", isOn: $localtimeRtc)
+                    Toggle("ACPI 支持", isOn: $acpiEnabled)
+                    Toggle("KVM 硬件虚拟化", isOn: $kvmEnabled)
+                    Toggle("启动时冻结 CPU (Freeze)", isOn: $freezeCpu)
+                    Picker("热插拔 (Hotplug)", selection: $hotplug) {
+                        Text("默认 (disk,network,usb)").tag("disk,network,usb")
+                        Text("全部启用 (含 CPU/内存)").tag("disk,network,usb,memory,cpu")
+                        Text("禁用 (0)").tag("0")
+                    }
+                    Toggle("启用 QEMU Guest Agent", isOn: $qemuAgent)
+                    if qemuAgent {
+                        Toggle("克隆磁盘后自动 fstrim", isOn: $qemuAgentFstrim)
+                    }
+                }
             }
 
             Section("CPU 配置") {
@@ -366,7 +425,7 @@ struct EditVmView: View {
             }
 
             if guest.type == .qemu {
-                Section("系统与显示") {
+                Section("显示与系统") {
                     Picker("显卡 (Display)", selection: $vga) {
                         Text("默认 (std)").tag("std")
                         Text("VirtIO-GPU").tag("virtio")
@@ -383,7 +442,6 @@ struct EditVmView: View {
                         Text("SeaBIOS").tag("seabios")
                         Text("OVMF (UEFI)").tag("ovmf")
                     }
-                    Toggle("启用 QEMU Guest Agent", isOn: $qemuAgent)
                 }
             }
 
@@ -393,7 +451,7 @@ struct EditVmView: View {
                 } label: {
                     HStack {
                         Spacer()
-                        if busy { ProgressView() } else { Text("保存全部配置修改").bold() }
+                        if busy { ProgressView() } else { Text("保存全部选项修改").bold() }
                         Spacer()
                     }
                 }
@@ -610,6 +668,16 @@ struct EditVmView: View {
         tags = cfg["tags"] as? String ?? ""
         descriptionText = cfg["description"] as? String ?? ""
         onBoot = (cfg["onboot"] as? Int == 1) || (cfg["onboot"] as? String == "1")
+        startupOrder = cfg["startup"] as? String ?? ""
+        osType = cfg["ostype"] as? String ?? "l26"
+        bootOrder = cfg["boot"] as? String ?? ""
+        tabletPointer = cfg["tablet"] == nil ? true : ((cfg["tablet"] as? Int == 1) || (cfg["tablet"] as? String == "1"))
+        hotplug = cfg["hotplug"] as? String ?? "disk,network,usb"
+        acpiEnabled = cfg["acpi"] == nil ? true : ((cfg["acpi"] as? Int == 1) || (cfg["acpi"] as? String == "1"))
+        kvmEnabled = cfg["kvm"] == nil ? true : ((cfg["kvm"] as? Int == 1) || (cfg["kvm"] as? String == "1"))
+        freezeCpu = (cfg["freeze"] as? Int == 1) || (cfg["freeze"] as? String == "1")
+        localtimeRtc = (cfg["localtime"] as? Int == 1) || (cfg["localtime"] as? String == "1")
+        protectionLock = (cfg["protection"] as? Int == 1) || (cfg["protection"] as? String == "1")
         sockets = max(1, (cfg["sockets"] as? Int) ?? Int("\(cfg["sockets"] ?? "1")") ?? 1)
         cores = max(1, (cfg["cores"] as? Int) ?? Int("\(cfg["cores"] ?? "\(guest.cpus)")") ?? guest.cpus)
         cpuType = cfg["cpu"] as? String ?? "x86-64-v2-AES"
@@ -637,6 +705,7 @@ struct EditVmView: View {
         bios = cfg["bios"] as? String ?? "seabios"
         let agentStr = "\(cfg["agent"] ?? "")"
         qemuAgent = agentStr == "1" || agentStr.contains("enabled=1")
+        qemuAgentFstrim = agentStr.contains("fstrim_cloned_disks=1")
 
         var parsed: [HardwareDeviceItem] = []
         for (k, v) in cfg {
@@ -669,20 +738,38 @@ struct EditVmView: View {
         defer { busy = false }
         var params: [String: String] = [
             "onboot": onBoot ? "1" : "0",
+            "protection": protectionLock ? "1" : "0",
             "cores": "\(cores)",
             "memory": "\(max(256, Int(memoryText) ?? 2048))"
         ]
+        if !startupOrder.trimmingCharacters(in: .whitespaces).isEmpty {
+            params["startup"] = startupOrder.trimmingCharacters(in: .whitespaces)
+        }
         if guest.type == .qemu {
             if !vmName.trimmingCharacters(in: .whitespaces).isEmpty {
                 params["name"] = vmName.trimmingCharacters(in: .whitespaces)
             }
+            params["ostype"] = osType
+            if !bootOrder.trimmingCharacters(in: .whitespaces).isEmpty {
+                params["boot"] = bootOrder.trimmingCharacters(in: .whitespaces)
+            }
+            params["tablet"] = tabletPointer ? "1" : "0"
+            params["hotplug"] = hotplug
+            params["acpi"] = acpiEnabled ? "1" : "0"
+            params["kvm"] = kvmEnabled ? "1" : "0"
+            params["freeze"] = freezeCpu ? "1" : "0"
+            params["localtime"] = localtimeRtc ? "1" : "0"
             params["sockets"] = "\(sockets)"
             params["cpu"] = cpuType
             params["numa"] = numa ? "1" : "0"
             params["vga"] = vga
             params["bios"] = bios
             if machine == "q35" { params["machine"] = "q35" }
-            params["agent"] = qemuAgent ? "enabled=1" : "0"
+            if qemuAgent {
+                params["agent"] = qemuAgentFstrim ? "enabled=1,fstrim_cloned_disks=1" : "enabled=1"
+            } else {
+                params["agent"] = "0"
+            }
             let mem = max(256, Int(memoryText) ?? 2048)
             let minMem = Int(minMemoryText) ?? mem
             if !balloonEnabled {

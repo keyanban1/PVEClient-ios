@@ -312,15 +312,44 @@ struct GuestDetailView: View {
                         .disabled(!g.isRunning)
                     }
 
-                    NavigationLink {
-                        EditVmView(guest: g)
-                    } label: {
-                        Label("编辑配置与硬件管理（增删磁盘/网卡/ISO/扩容）", systemImage: "slider.horizontal.3")
-                            .font(.subheadline.weight(.semibold))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 6)
+                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                        NavigationLink {
+                            EditVmView(guest: g, initialTab: 0)
+                        } label: {
+                            Label("硬件管理", systemImage: "cpu.fill")
+                                .font(.caption.weight(.semibold))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8)
+                                .background(AppTheme.cardElevated, in: RoundedRectangle(cornerRadius: 11))
+                        }
+                        NavigationLink {
+                            EditVmView(guest: g, initialTab: 1)
+                        } label: {
+                            Label("选项配置", systemImage: "slider.horizontal.3")
+                                .font(.caption.weight(.semibold))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8)
+                                .background(AppTheme.cardElevated, in: RoundedRectangle(cornerRadius: 11))
+                        }
+                        NavigationLink {
+                            EditVmView(guest: g, initialTab: 2)
+                        } label: {
+                            Label("快照管理", systemImage: "camera.fill")
+                                .font(.caption.weight(.semibold))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8)
+                                .background(AppTheme.cardElevated, in: RoundedRectangle(cornerRadius: 11))
+                        }
+                        NavigationLink {
+                            EditVmView(guest: g, initialTab: 3)
+                        } label: {
+                            Label("备份 (VZDump)", systemImage: "archivebox.fill")
+                                .font(.caption.weight(.semibold))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8)
+                                .background(AppTheme.cardElevated, in: RoundedRectangle(cornerRadius: 11))
+                        }
                     }
-                    .buttonStyle(.bordered)
                 }
                 .pveCard()
 

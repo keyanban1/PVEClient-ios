@@ -357,6 +357,122 @@ final class PveAPIClient {
         )
     }
 
+    // MARK: - Snapshots
+
+    func fetchSnapshots(node: String, type: PveGuestType, vmid: Int) async throws -> [PveSnapshot] {
+        let arr = try await getArray("/nodes/\(node)/\(type.rawValue)/\(vmid)/snapshot")
+        return arr.map { d in
+            PveSnapshot(
+                name: d["name"] as? String ?? "",
+                description: d["description"] as? String ?? "",
+                snaptime: Self.asInt(d["snaptime"]),
+                parent: d["parent"] as? String ?? "",
+                hasVmState: Self.asInt(d["vmstate"]) == 1
+            )
+        }.sorted { a, b in
+            if a.isCurrent != b.isCurrent { return !a.isCurrent }
+            return a.snaptime > b.snaptime
+        }
+    }
+
+    func createSnapshot(
+        node: String,
+        type: PveGuestType,
+        vmid: Int,
+        snapname: String,
+        description: String,
+        includeRam: Bool
+    ) async throws -> String {
+        var form: [String: String] = ["snapname": snapname]
+        if !description.isEmpty { form["description"] = description }
+        if type == .qemu {
+            form["vmstate"] = includeRam ? "1" : "0"
+        }
+        AppLogger.shared.info("pve", "Creating snapshot \(snapname) for \(type.rawValue)/\(vmid) ram=\(includeRam)")
+        let raw = try await postFormRaw("/nodes/\(node)/\(type.rawValue)/\(vmid)/snapshot", form: form)
+        return raw as? String ?? ""
+    }
+
+    func rollbackSnapshot(node: String, type: PveGuestType, vmid: Int, snapname: String) async throws -> String {
+        AppLogger.shared.warn("pve", "Rolling back \(type.rawValue)/\(vmid) to snapshot \(snapname)")
+        let encoded = snapname.addingPercentEncoding(withAllowedCharacters: Self.formAllowed) ?? snapname
+        let raw = try await postFormRaw("/nodes/\(node)/\(type.rawValue)/\(vmid)/snapshot/\(encoded)/rollback", form: [:])
+        return raw as? String ?? ""
+    }
+
+    func deleteSnapshot(node: String, type: PveGuestType, vmid: Int, snapname: String) async throws -> String {
+        AppLogger.shared.warn("pve", "Deleting snapshot \(snapname) on \(type.rawValue)/\(vmid)")
+        let encoded = snapname.addingPercentEncoding(withAllowedCharacters: Self.formAllowed) ?? snapname
+        let raw = try await perform(
+            method: "DELETE",
+            path: "/nodes/\(node)/\(type.rawValue)/\(vmid)/snapshot/\(encoded)",
+            form: nil
+        )
+        return raw as? String ?? ""
+    }
+
+    // MARK: - Backups (VZDump)
+
+    func fetchGuestBackups(node: String, vmid: Int, storages: [PveStorage]) async -> [PveBackupItem] {
+        let backupStorages = storages.filter { $0.node == node && $0.active && $0.content.contains("backup") }
+        var items: [PveBackupItem] = []
+        for st in backupStorages {
+            if let arr = try? await getArray("/nodes/\(node)/storage/\(st.storage)/content?content=backup&vmid=\(vmid)") {
+                for d in arr {
+                    let volid = d["volid"] as? String ?? ""
+                    guard !volid.isEmpty else { continue }
+                    items.append(
+                        PveBackupItem(
+                            volid: volid,
+                            storage: st.storage,
+                            size: Self.asInt64(d["size"]),
+                            ctime: Self.asInt(d["ctime"]),
+                            format: d["format"] as? String ?? "",
+                            notes: d["notes"] as? String ?? "",
+                            isProtected: Self.asInt(d["protected"]) == 1
+                        )
+                    )
+                }
+            }
+        }
+        return items.sorted { $0.ctime > $1.ctime }
+    }
+
+    func createBackup(
+        node: String,
+        vmid: Int,
+        storage: String,
+        mode: String,
+        compress: String,
+        notes: String,
+        isProtected: Bool
+    ) async throws -> String {
+        var form: [String: String] = [
+            "vmid": "\(vmid)",
+            "storage": storage,
+            "mode": mode,
+            "compress": compress,
+            "protected": isProtected ? "1" : "0"
+        ]
+        if !notes.isEmpty {
+            form["notes-template"] = notes
+        }
+        AppLogger.shared.info("pve", "Starting VZDump backup vmid=\(vmid) storage=\(storage) mode=\(mode) compress=\(compress)")
+        let raw = try await postFormRaw("/nodes/\(node)/vzdump", form: form)
+        return raw as? String ?? ""
+    }
+
+    func deleteBackup(node: String, storage: String, volid: String) async throws -> String {
+        AppLogger.shared.warn("pve", "Deleting backup \(volid) on \(node)/\(storage)")
+        let encodedVol = volid.addingPercentEncoding(withAllowedCharacters: Self.formAllowed) ?? volid
+        let raw = try await perform(
+            method: "DELETE",
+            path: "/nodes/\(node)/storage/\(storage)/content/\(encodedVol)",
+            form: nil
+        )
+        return raw as? String ?? ""
+    }
+
     // MARK: - Consoles (noVNC & xterm.js)
 
     func createVncProxy(node: String, type: PveGuestType, vmid: Int) async throws -> PveConsoleTicket {

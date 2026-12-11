@@ -322,6 +322,32 @@ struct PveConsoleTicket {
     let upid: String
 }
 
+struct PveSnapshot: Identifiable, Equatable {
+    var id: String { name }
+    let name: String
+    let description: String
+    let snaptime: Int
+    let parent: String
+    let hasVmState: Bool
+
+    var isCurrent: Bool { name == "current" }
+}
+
+struct PveBackupItem: Identifiable, Equatable {
+    var id: String { volid }
+    let volid: String
+    let storage: String
+    let size: Int64
+    let ctime: Int
+    let format: String
+    let notes: String
+    let isProtected: Bool
+
+    var fileName: String {
+        volid.components(separatedBy: "/").last ?? volid
+    }
+}
+
 struct PveClusterSnapshot: Equatable {
     let nodes: [PveNode]
     let guests: [PveGuest]
