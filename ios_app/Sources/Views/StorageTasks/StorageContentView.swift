@@ -140,10 +140,9 @@ struct StorageContentView: View {
         }
         .task { await loadContent() }
         .refreshable { await loadContent() }
-        .confirmationDialog(
+        .alert(
             "确认永久删除 \(pendingDelete?.displayName ?? "")？",
-            isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
-            titleVisibility: .visible
+            isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } })
         ) {
             if let item = pendingDelete {
                 Button("永久删除", role: .destructive) {

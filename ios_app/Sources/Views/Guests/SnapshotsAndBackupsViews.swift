@@ -156,29 +156,31 @@ struct GuestSnapshotsSectionView: View {
             }
             .presentationDetents([.medium])
         }
-        .confirmationDialog(
+        .alert(
             "确认回滚到快照「\(pendingRollback?.name ?? "")」？",
-            isPresented: Binding(get: { pendingRollback != nil }, set: { if !$0 { pendingRollback = nil } }),
-            titleVisibility: .visible
+            isPresented: Binding(get: { pendingRollback != nil }, set: { if !$0 { pendingRollback = nil } })
         ) {
             if let snap = pendingRollback {
-                Button("确认回滚（当前未保存状态将丢失）", role: .destructive) {
+                Button("确认回滚", role: .destructive) {
                     Task { await executeRollback(snap) }
                 }
             }
             Button("取消", role: .cancel) {}
+        } message: {
+            Text("回滚后当前未保存状态将丢失。")
         }
-        .confirmationDialog(
+        .alert(
             "确认删除快照「\(pendingDelete?.name ?? "")」？",
-            isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
-            titleVisibility: .visible
+            isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } })
         ) {
             if let snap = pendingDelete {
-                Button("确认删除快照", role: .destructive) {
+                Button("确认删除", role: .destructive) {
                     Task { await executeDelete(snap) }
                 }
             }
             Button("取消", role: .cancel) {}
+        } message: {
+            Text("删除后将无法恢复该快照。")
         }
         .sheet(isPresented: Binding(get: { runningTask != nil }, set: { if !$0 { runningTask = nil } })) {
             if let t = runningTask {
@@ -451,17 +453,20 @@ struct GuestBackupsSectionView: View {
             }
             .presentationDetents([.medium, .large])
         }
-        .confirmationDialog(
+        .alert(
             "确认删除备份文件？",
-            isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
-            titleVisibility: .visible
+            isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } })
         ) {
             if let item = pendingDelete {
-                Button("永久删除 \(item.fileName)", role: .destructive) {
+                Button("永久删除", role: .destructive) {
                     Task { await executeDeleteBackup(item) }
                 }
             }
             Button("取消", role: .cancel) {}
+        } message: {
+            if let item = pendingDelete {
+                Text("将永久删除 \(item.fileName)，无法恢复。")
+            }
         }
         .sheet(isPresented: Binding(get: { runningTask != nil }, set: { if !$0 { runningTask = nil } })) {
             if let t = runningTask {

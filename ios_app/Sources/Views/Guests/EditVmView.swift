@@ -245,10 +245,9 @@ struct EditVmView: View {
             }
         }
         .task { await loadAll() }
-        .confirmationDialog(
+        .alert(
             deleteDialogTitle,
-            isPresented: Binding(get: { pendingDeleteDevice != nil }, set: { if !$0 { pendingDeleteDevice = nil } }),
-            titleVisibility: .visible
+            isPresented: Binding(get: { pendingDeleteDevice != nil }, set: { if !$0 { pendingDeleteDevice = nil } })
         ) {
             if let dev = pendingDeleteDevice {
                 Button(dev.category == .unusedDisk ? "永久销毁磁盘 \(dev.key)" : "确认移除 \(dev.key)", role: .destructive) {

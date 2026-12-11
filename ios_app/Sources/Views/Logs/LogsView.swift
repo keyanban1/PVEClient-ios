@@ -476,7 +476,7 @@ struct LogsCenterView: View {
         }
         .task { await reloadLogs() }
         .refreshable { await reloadLogs() }
-        .confirmationDialog("确认清理全部日志？", isPresented: $showClearConfirm, titleVisibility: .visible) {
+        .alert("确认清理全部日志？", isPresented: $showClearConfirm) {
             Button("清空 iOS 与 Go 内核日志", role: .destructive) {
                 Task { await clearAllLogs() }
             }

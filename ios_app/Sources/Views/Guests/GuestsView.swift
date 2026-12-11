@@ -479,10 +479,9 @@ struct GuestDetailView: View {
             await appState.refreshCluster()
             await loadRrd()
         }
-        .confirmationDialog(
+        .alert(
             "确认对 \(g.name) 执行「\(confirmAction?.label ?? "")」？",
-            isPresented: Binding(get: { confirmAction != nil }, set: { if !$0 { confirmAction = nil } }),
-            titleVisibility: .visible
+            isPresented: Binding(get: { confirmAction != nil }, set: { if !$0 { confirmAction = nil } })
         ) {
             if let act = confirmAction {
                 Button("确认\(act.label)", role: act.action == "stop" ? .destructive : nil) {

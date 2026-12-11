@@ -508,10 +508,9 @@ struct NodeDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .task { await loadDetails() }
         .refreshable { await loadDetails() }
-        .confirmationDialog(
+        .alert(
             "确认\(pendingPowerCommand?.label ?? "")节点 \(node.node)？",
-            isPresented: Binding(get: { pendingPowerCommand != nil }, set: { if !$0 { pendingPowerCommand = nil } }),
-            titleVisibility: .visible
+            isPresented: Binding(get: { pendingPowerCommand != nil }, set: { if !$0 { pendingPowerCommand = nil } })
         ) {
             if let action = pendingPowerCommand {
                 Button("确认\(action.label)", role: .destructive) {

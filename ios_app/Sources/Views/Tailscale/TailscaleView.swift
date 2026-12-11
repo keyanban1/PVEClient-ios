@@ -31,7 +31,7 @@ struct TailscaleView: View {
                 }
             }
         }
-        .confirmationDialog("确认注销并重置内置节点？", isPresented: $showLogoutConfirm, titleVisibility: .visible) {
+        .alert("确认注销并重置内置节点？", isPresented: $showLogoutConfirm) {
             Button("确认注销", role: .destructive) {
                 Task {
                     busy = true
