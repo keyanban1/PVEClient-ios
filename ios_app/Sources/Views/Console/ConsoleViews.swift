@@ -21,7 +21,21 @@ struct NoVncConsoleView: View {
         ZStack {
             Color.black.ignoresSafeArea()
 
-            if isLoading {
+            if appState.isDemoMode {
+                VStack(spacing: 14) {
+                    Image(systemName: "display")
+                        .font(.system(size: 52))
+                        .foregroundStyle(.blue)
+                    Text("\(title) · 演示模式远程桌面")
+                        .font(.headline)
+                        .foregroundStyle(.white)
+                    Text("真实连接 Proxmox VE 后，此处将通过本地加密隧道加载离线 noVNC 交互桌面。")
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(0.72))
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 28)
+                }
+            } else if isLoading {
                 ProgressView("正在申请 VNC 隧道票据…")
                     .tint(.white)
                     .foregroundStyle(.white)
@@ -93,6 +107,10 @@ struct NoVncConsoleView: View {
     }
 
     private func loadVnc() async {
+        if appState.isDemoMode {
+            isLoading = false
+            return
+        }
         isLoading = true
         errorMessage = nil
         do {
@@ -133,7 +151,24 @@ struct XtermConsoleView: View {
         VStack(spacing: 0) {
             ZStack {
                 Color(red: 0.05, green: 0.07, blue: 0.09)
-                if isLoading {
+                if appState.isDemoMode {
+                    ScrollView {
+                        Text("""
+Linux \(node) 6.8.12-5-pve #1 SMP PREEMPT_DYNAMIC x86_64
+NodePilot Interactive Demo Terminal (\(title))
+
+root@\(node):~# uptime
+ 19:08:42 up 42 days,  6:14,  1 user,  load average: 0.48, 0.52, 0.44
+root@\(node):~# pveversion
+pve-manager/8.3.2/3e76eec21c4a14a7 (running kernel: 6.8.12-5-pve)
+root@\(node):~# _
+""")
+                        .font(.system(.caption, design: .monospaced))
+                        .foregroundStyle(Color(red: 0.53, green: 0.94, blue: 0.67))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(16)
+                    }
+                } else if isLoading {
                     ProgressView("正在建立 Proxmox Shell 隧道…")
                         .tint(.white)
                         .foregroundStyle(.white)
@@ -231,6 +266,10 @@ struct XtermConsoleView: View {
     }
 
     private func loadTerm() async {
+        if appState.isDemoMode {
+            isLoading = false
+            return
+        }
         isLoading = true
         errorMessage = nil
         do {

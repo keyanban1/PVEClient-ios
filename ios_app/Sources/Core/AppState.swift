@@ -23,6 +23,7 @@ final class AppState: ObservableObject {
     @Published var activeServerId: String?
 
     // Session & Data
+    @Published var isDemoMode = false
     @Published var routeState = RouteState()
     @Published var snapshot: PveClusterSnapshot?
     @Published var isConnecting = false
@@ -160,7 +161,35 @@ final class AppState: ObservableObject {
         activeServerId = UserDefaults.standard.string(forKey: "pve_active_server_id") ?? servers.first?.id
     }
 
+    func enterDemoMode() {
+        DemoClusterStore.shared.reset()
+        isDemoMode = true
+        pveAPI.demoMode = true
+        sessionError = nil
+        pendingTfaChallenge = nil
+        var demoRoute = RouteState()
+        demoRoute.activeRoute = "lan"
+        demoRoute.latencyMs = 3
+        demoRoute.mode = .auto
+        routeState = demoRoute
+        snapshot = DemoClusterStore.shared.snapshot()
+        AppLogger.shared.info("demo", "Entered offline interactive Demo Mode")
+    }
+
+    func exitDemoMode() async {
+        isDemoMode = false
+        pveAPI.demoMode = false
+        resetSession()
+        if activeServer != nil {
+            await connectActiveServer(forceProbe: true)
+        }
+    }
+
     func saveServer(_ profile: ServerProfile, secret: ServerSecret) async {
+        if isDemoMode {
+            isDemoMode = false
+            pveAPI.demoMode = false
+        }
         if let idx = servers.firstIndex(where: { $0.id == profile.id }) {
             servers[idx] = profile
         } else {
@@ -189,6 +218,8 @@ final class AppState: ObservableObject {
     }
 
     func selectServer(id: String) async {
+        isDemoMode = false
+        pveAPI.demoMode = false
         activeServerId = id
         UserDefaults.standard.set(id, forKey: "pve_active_server_id")
         resetSession()
@@ -294,6 +325,10 @@ final class AppState: ObservableObject {
     }
 
     func refreshCluster() async {
+        if isDemoMode {
+            snapshot = DemoClusterStore.shared.snapshot()
+            return
+        }
         guard bridgeReady, activeServer != nil else { return }
         if snapshot == nil {
             await connectActiveServer(forceProbe: true)

@@ -2,7 +2,7 @@ import Foundation
 import Security
 
 enum KeychainStore {
-    private static let service = "com.pveclient.ios.secrets"
+    private static let service = "fun.isong.nodepilot.secrets"
 
     static func save(_ value: String, account: String) {
         guard let data = value.data(using: .utf8) else { return }

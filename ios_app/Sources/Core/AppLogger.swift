@@ -28,7 +28,7 @@ final class AppLogger: @unchecked Sendable {
     static let shared = AppLogger()
 
     private let lock = NSLock()
-    private let osLog = Logger(subsystem: "com.pveclient.ios", category: "PVEClient")
+    private let osLog = Logger(subsystem: "fun.isong.nodepilot", category: "NodePilot")
     private var entries: [UnifiedLogEntry] = []
     private var _isEnabled: Bool
     private let maxEntries = 1500
@@ -152,7 +152,7 @@ final class AppLogger: @unchecked Sendable {
         activeServer: ServerProfile?
     ) -> String {
         var header: [String] = [
-            "========== PVEClient-ios Diagnostics ==========",
+            "========== NodePilot Diagnostics ==========",
             "ExportedAt: \(isoFormatter.string(from: Date()))",
             "Device: \(UIDevice.current.model) · iOS \(UIDevice.current.systemVersion)",
             "AppVersion: \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0") (\(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"))",
@@ -189,7 +189,7 @@ final class AppLogger: @unchecked Sendable {
     func writeExportFile(text: String) throws -> URL {
         let df = DateFormatter()
         df.dateFormat = "yyyyMMdd-HHmmss"
-        let fileName = "PVEClient-logs-\(df.string(from: Date())).log"
+        let fileName = "NodePilot-logs-\(df.string(from: Date())).log"
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(fileName)
         try text.write(to: url, atomically: true, encoding: .utf8)
         return url

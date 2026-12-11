@@ -15,6 +15,7 @@ struct PveAPIError: LocalizedError {
 final class PveAPIClient {
     private let bridge: BridgeClient
     private let session: URLSession
+    var demoMode: Bool = false
 
     init(bridge: BridgeClient) {
         self.bridge = bridge
@@ -69,15 +70,18 @@ final class PveAPIClient {
     }
 
     func fetchNodeStatus(_ node: String) async throws -> [String: Any] {
-        try await getDict("/nodes/\(node)/status")
+        if demoMode { return DemoClusterStore.shared.nodeStatus(node) }
+        return try await getDict("/nodes/\(node)/status")
     }
 
     func nodePowerAction(_ node: String, command: String) async throws {
+        if demoMode { return }
         AppLogger.shared.warn("pve", "Executing node power action \(command) on \(node)")
         _ = try await postFormRaw("/nodes/\(node)/status", form: ["command": command])
     }
 
     func fetchNodeRrd(_ node: String, timeframe: String) async throws -> [PveRrdPoint] {
+        if demoMode { return DemoClusterStore.shared.rrdSeries(seed: abs(node.hashValue), timeframe: timeframe) }
         let arr = try await getArray("/nodes/\(node)/rrddata?timeframe=\(timeframe)")
         return parseRrd(arr)
     }
@@ -110,11 +114,13 @@ final class PveAPIClient {
     }
 
     func fetchGuestRrd(node: String, type: PveGuestType, vmid: Int, timeframe: String) async throws -> [PveRrdPoint] {
+        if demoMode { return DemoClusterStore.shared.rrdSeries(seed: vmid, timeframe: timeframe) }
         let arr = try await getArray("/nodes/\(node)/\(type.rawValue)/\(vmid)/rrddata?timeframe=\(timeframe)")
         return parseRrd(arr)
     }
 
     func guestPowerAction(node: String, type: PveGuestType, vmid: Int, action: String) async throws -> String {
+        if demoMode { return DemoClusterStore.shared.guestPowerAction(node: node, vmid: vmid, action: action) }
         AppLogger.shared.info("pve", "Guest \(type.rawValue)/\(vmid) on \(node) action=\(action)")
         let raw = try await postFormRaw("/nodes/\(node)/\(type.rawValue)/\(vmid)/status/\(action)", form: [:])
         return raw as? String ?? ""
@@ -123,11 +129,13 @@ final class PveAPIClient {
     // MARK: - Create & Delete VM
 
     func fetchNextVmid() async throws -> Int {
+        if demoMode { return DemoClusterStore.shared.nextVmid() }
         let raw = try await perform(method: "GET", path: "/cluster/nextid", form: nil)
         return Self.asInt(raw)
     }
 
     func fetchNodeIsos(node: String, storages: [PveStorage]) async -> [String] {
+        if demoMode { return DemoClusterStore.shared.nodeIsos(node: node) }
         let isoStorages = storages.filter { $0.node == node && $0.active && $0.content.contains("iso") }
         var results: [String] = []
         for st in isoStorages {
@@ -143,6 +151,7 @@ final class PveAPIClient {
     }
 
     func fetchNodeBridges(node: String) async -> [String] {
+        if demoMode { return ["vmbr0", "vmbr1"] }
         guard let arr = try? await getArray("/nodes/\(node)/network?type=bridge") else {
             return ["vmbr0"]
         }
@@ -151,6 +160,7 @@ final class PveAPIClient {
     }
 
     func fetchPools() async -> [String] {
+        if demoMode { return ["production", "homelab"] }
         guard let arr = try? await getArray("/pools") else { return [] }
         return arr.compactMap { $0["poolid"] as? String }.filter { !$0.isEmpty }.sorted()
     }
@@ -217,6 +227,7 @@ final class PveAPIClient {
     }
 
     func createQemuVm(_ cfg: CreateVmConfig) async throws -> String {
+        if demoMode { return DemoClusterStore.shared.createVm(cfg) }
         var form: [String: String] = [
             "vmid": "\(cfg.vmid)",
             "name": cfg.name,
@@ -322,6 +333,7 @@ final class PveAPIClient {
         purge: Bool,
         destroyUnreferencedDisks: Bool
     ) async throws -> String {
+        if demoMode { return DemoClusterStore.shared.deleteGuest(node: node, vmid: vmid) }
         let query = "purge=\(purge ? 1 : 0)&destroy-unreferenced-disks=\(destroyUnreferencedDisks ? 1 : 0)"
         AppLogger.shared.warn("pve", "Deleting \(type.rawValue)/\(vmid) on \(node) (\(query))")
         let raw = try await perform(
@@ -335,10 +347,15 @@ final class PveAPIClient {
     // MARK: - Edit VM Config & Hardware Management
 
     func fetchGuestConfig(node: String, type: PveGuestType, vmid: Int) async throws -> [String: Any] {
-        try await getDict("/nodes/\(node)/\(type.rawValue)/\(vmid)/config")
+        if demoMode { return DemoClusterStore.shared.guestConfig(vmid: vmid) }
+        return try await getDict("/nodes/\(node)/\(type.rawValue)/\(vmid)/config")
     }
 
     func updateGuestConfig(node: String, type: PveGuestType, vmid: Int, params: [String: String]) async throws {
+        if demoMode {
+            DemoClusterStore.shared.updateGuestConfig(vmid: vmid, params: params)
+            return
+        }
         AppLogger.shared.info("pve", "Updating \(type.rawValue)/\(vmid) config keys=\(params.keys.sorted().joined(separator: ","))")
         _ = try await perform(
             method: "PUT",
@@ -348,6 +365,10 @@ final class PveAPIClient {
     }
 
     func deleteGuestHardware(node: String, type: PveGuestType, vmid: Int, keys: [String]) async throws {
+        if demoMode {
+            DemoClusterStore.shared.deleteHardware(vmid: vmid, keys: keys)
+            return
+        }
         let joined = keys.joined(separator: ",")
         AppLogger.shared.warn("pve", "Deleting hardware [\(joined)] from \(type.rawValue)/\(vmid) on \(node)")
         _ = try await perform(
@@ -358,6 +379,10 @@ final class PveAPIClient {
     }
 
     func resizeGuestDisk(node: String, type: PveGuestType, vmid: Int, diskKey: String, addGB: Int) async throws {
+        if demoMode {
+            DemoClusterStore.shared.resizeDisk(vmid: vmid, diskKey: diskKey, addGB: addGB)
+            return
+        }
         AppLogger.shared.info("pve", "Resizing disk \(diskKey) by +\(addGB)G on \(type.rawValue)/\(vmid)")
         _ = try await perform(
             method: "PUT",
@@ -372,6 +397,7 @@ final class PveAPIClient {
     // MARK: - Snapshots
 
     func fetchSnapshots(node: String, type: PveGuestType, vmid: Int) async throws -> [PveSnapshot] {
+        if demoMode { return DemoClusterStore.shared.fetchSnapshots(vmid: vmid) }
         let arr = try await getArray("/nodes/\(node)/\(type.rawValue)/\(vmid)/snapshot")
         return arr.map { d in
             PveSnapshot(
@@ -395,6 +421,9 @@ final class PveAPIClient {
         description: String,
         includeRam: Bool
     ) async throws -> String {
+        if demoMode {
+            return DemoClusterStore.shared.createSnapshot(node: node, vmid: vmid, name: snapname, desc: description, ram: includeRam)
+        }
         var form: [String: String] = ["snapname": snapname]
         if !description.isEmpty { form["description"] = description }
         if type == .qemu {
@@ -406,6 +435,7 @@ final class PveAPIClient {
     }
 
     func rollbackSnapshot(node: String, type: PveGuestType, vmid: Int, snapname: String) async throws -> String {
+        if demoMode { return DemoClusterStore.shared.rollbackSnapshot(node: node, vmid: vmid, name: snapname) }
         AppLogger.shared.warn("pve", "Rolling back \(type.rawValue)/\(vmid) to snapshot \(snapname)")
         let encoded = snapname.addingPercentEncoding(withAllowedCharacters: Self.formAllowed) ?? snapname
         let raw = try await postFormRaw("/nodes/\(node)/\(type.rawValue)/\(vmid)/snapshot/\(encoded)/rollback", form: [:])
@@ -413,6 +443,7 @@ final class PveAPIClient {
     }
 
     func deleteSnapshot(node: String, type: PveGuestType, vmid: Int, snapname: String) async throws -> String {
+        if demoMode { return DemoClusterStore.shared.deleteSnapshot(node: node, vmid: vmid, name: snapname) }
         AppLogger.shared.warn("pve", "Deleting snapshot \(snapname) on \(type.rawValue)/\(vmid)")
         let encoded = snapname.addingPercentEncoding(withAllowedCharacters: Self.formAllowed) ?? snapname
         let raw = try await perform(
@@ -426,6 +457,7 @@ final class PveAPIClient {
     // MARK: - Backups (VZDump)
 
     func fetchGuestBackups(node: String, vmid: Int, storages: [PveStorage]) async -> [PveBackupItem] {
+        if demoMode { return DemoClusterStore.shared.fetchBackups(node: node, vmid: vmid) }
         let backupStorages = storages.filter { $0.node == node && $0.active && $0.content.contains("backup") }
         var items: [PveBackupItem] = []
         for st in backupStorages {
@@ -459,6 +491,9 @@ final class PveAPIClient {
         notes: String,
         isProtected: Bool
     ) async throws -> String {
+        if demoMode {
+            return DemoClusterStore.shared.createBackup(node: node, vmid: vmid, storage: storage, compress: compress, notes: notes, isProtected: isProtected)
+        }
         var form: [String: String] = [
             "vmid": "\(vmid)",
             "storage": storage,
@@ -475,6 +510,7 @@ final class PveAPIClient {
     }
 
     func deleteBackup(node: String, storage: String, volid: String) async throws -> String {
+        if demoMode { return DemoClusterStore.shared.deleteVolume(node: node, storage: storage, volid: volid) }
         AppLogger.shared.warn("pve", "Deleting backup \(volid) on \(node)/\(storage)")
         let encodedVol = volid.addingPercentEncoding(withAllowedCharacters: Self.formAllowed) ?? volid
         let raw = try await perform(
@@ -532,6 +568,7 @@ final class PveAPIClient {
     }
 
     func fetchStorageContent(node: String, storage: String) async throws -> [PveStorageContentItem] {
+        if demoMode { return DemoClusterStore.shared.fetchStorageContent(node: node, storage: storage) }
         let encodedSt = storage.addingPercentEncoding(withAllowedCharacters: Self.formAllowed) ?? storage
         let arr = try await getArray("/nodes/\(node)/storage/\(encodedSt)/content")
         return arr.compactMap { d in
@@ -556,6 +593,7 @@ final class PveAPIClient {
     }
 
     func deleteStorageVolume(node: String, storage: String, volid: String) async throws -> String {
+        if demoMode { return DemoClusterStore.shared.deleteVolume(node: node, storage: storage, volid: volid) }
         AppLogger.shared.warn("pve", "Deleting storage volume \(volid) from \(node)/\(storage)")
         let encodedSt = storage.addingPercentEncoding(withAllowedCharacters: Self.formAllowed) ?? storage
         let encodedVol = volid.addingPercentEncoding(withAllowedCharacters: Self.formAllowed) ?? volid
@@ -584,6 +622,7 @@ final class PveAPIClient {
     }
 
     func fetchClusterSnapshot() async throws -> PveClusterSnapshot {
+        if demoMode { return DemoClusterStore.shared.snapshot() }
         async let nodesTask = fetchNodes()
         async let guestsTask = fetchClusterGuests()
         async let storagesTask = fetchClusterStorages()
@@ -599,11 +638,13 @@ final class PveAPIClient {
     }
 
     func fetchTaskStatus(node: String, upid: String) async throws -> [String: Any] {
+        if demoMode { return DemoClusterStore.shared.taskStatus(upid: upid) }
         let encoded = upid.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? upid
         return try await getDict("/nodes/\(node)/tasks/\(encoded)/status")
     }
 
     func fetchTaskLog(node: String, upid: String, start: Int = 0, limit: Int = 200) async throws -> [String] {
+        if demoMode { return DemoClusterStore.shared.taskLog(upid: upid, start: start) }
         let encoded = upid.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? upid
         let arr = try await getArray("/nodes/\(node)/tasks/\(encoded)/log?start=\(start)&limit=\(limit)")
         return arr.map { $0["t"] as? String ?? "" }

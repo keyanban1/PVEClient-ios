@@ -18,15 +18,15 @@ struct DashboardView: View {
             ZStack {
                 AppTheme.canvas.ignoresSafeArea()
 
-                if !appState.bridgeReady {
+                if !appState.bridgeReady && !appState.isDemoMode {
                     bridgeBootView
-                } else if appState.activeServer == nil {
+                } else if appState.activeServer == nil && !appState.isDemoMode {
                     emptyWelcomeView
                 } else {
                     clusterScrollContent
                 }
             }
-            .navigationTitle(appState.activeServer?.name ?? "PVEClient")
+            .navigationTitle(appState.isDemoMode ? "Demo Cluster" : (appState.activeServer?.name ?? "NodePilot"))
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     HStack(spacing: 8) {
@@ -99,7 +99,7 @@ struct DashboardView: View {
                     .font(.system(size: 36, weight: .semibold))
                     .foregroundStyle(Color.accentColor)
             }
-            Text("欢迎使用 PVEClient")
+            Text("欢迎使用 NodePilot")
                 .font(.title2.bold())
             Text("内置独立 Tailscale 节点，支持内网直连、Tailscale 隧道与公网远程自动无缝切换。")
                 .font(.subheadline)
@@ -107,16 +107,29 @@ struct DashboardView: View {
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 28)
 
-            Button {
-                showAddServer = true
-            } label: {
-                Label("添加第一个 Proxmox 服务器", systemImage: "plus")
-                    .font(.headline)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
+            VStack(spacing: 10) {
+                Button {
+                    showAddServer = true
+                } label: {
+                    Label("添加第一个服务器", systemImage: "plus")
+                        .font(.headline)
+                        .frame(maxWidth: 260)
+                        .padding(.vertical, 4)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+
+                Button {
+                    appState.enterDemoMode()
+                } label: {
+                    Label("体验演示集群 (Demo Mode)", systemImage: "sparkles")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: 260)
+                        .padding(.vertical, 4)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.large)
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
         }
         .padding()
     }
@@ -124,6 +137,32 @@ struct DashboardView: View {
     private var clusterScrollContent: some View {
         ScrollView {
             LazyVStack(spacing: 14) {
+                if appState.isDemoMode {
+                    HStack(spacing: 10) {
+                        Image(systemName: "sparkles")
+                            .foregroundStyle(.orange)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("当前处于离线演示模式 (Demo Mode)")
+                                .font(.caption.bold())
+                            Text("所有开关机、创建/删除、快照与备份均在本地模拟执行")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("退出") {
+                            Task { await appState.exitDemoMode() }
+                        }
+                        .font(.caption.bold())
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                    }
+                    .pveCard(padding: 12, cornerRadius: 16)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .stroke(Color.orange.opacity(0.35), lineWidth: 1)
+                    )
+                }
+
                 if let err = appState.sessionError {
                     errorBanner(err)
                 }
@@ -213,7 +252,7 @@ struct DashboardView: View {
                         .font(.caption2.weight(.bold))
                         .foregroundStyle(.white.opacity(0.7))
                         .tracking(0.8)
-                    Text("\(appState.activeServer?.name ?? "主集群") · \(snap.nodes.count) 节点")
+                    Text("\(appState.isDemoMode ? "Demo Lab Cluster" : (appState.activeServer?.name ?? "主集群")) · \(snap.nodes.count) 节点")
                         .font(.title3.bold())
                         .foregroundStyle(.white)
                 }

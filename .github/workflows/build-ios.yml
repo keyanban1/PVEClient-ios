@@ -44,8 +44,8 @@ jobs:
         working-directory: ios_app
         run: |
           xcodebuild \
-            -project PVEClient.xcodeproj \
-            -scheme PVEClient \
+            -project NodePilot.xcodeproj \
+            -scheme NodePilot \
             -configuration Release \
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
@@ -58,30 +58,31 @@ jobs:
       - name: Package unsigned IPA for sideloading
         working-directory: ios_app
         run: |
-          APP_PATH="build/Build/Products/Release-iphoneos/PVEClient.app"
+          APP_PATH="build/Build/Products/Release-iphoneos/NodePilot.app"
           test -d "$APP_PATH"
-          # Verify LaunchScreen & Local Networking keys survived XcodeGen/xcodebuild
+          # Verify LaunchScreen, Privacy Manifest & Local Networking keys survived XcodeGen/xcodebuild
           plutil -p "$APP_PATH/Info.plist"
           plutil -p "$APP_PATH/Info.plist" | grep -q "UILaunchStoryboardName"
           plutil -p "$APP_PATH/Info.plist" | grep -q "NSAllowsLocalNetworking"
           plutil -p "$APP_PATH/Info.plist" | grep -q "NSLocalNetworkUsageDescription"
-          rm -rf dist PVEClient-ios-unsigned.ipa
+          test -f "$APP_PATH/PrivacyInfo.xcprivacy"
+          rm -rf dist NodePilot-ios-unsigned.ipa
           mkdir -p dist/Payload
-          cp -R "$APP_PATH" dist/Payload/PVEClient.app
-          file dist/Payload/PVEClient.app/PVEClient
-          (cd dist && zip -qry ../PVEClient-ios-unsigned.ipa Payload)
-          ls -lh PVEClient-ios-unsigned.ipa
+          cp -R "$APP_PATH" dist/Payload/NodePilot.app
+          file dist/Payload/NodePilot.app/NodePilot
+          (cd dist && zip -qry ../NodePilot-ios-unsigned.ipa Payload)
+          ls -lh NodePilot-ios-unsigned.ipa
 
       - name: Upload unsigned IPA artifact
         uses: actions/upload-artifact@v4
         with:
-          name: PVEClient-ios-unsigned-ipa
-          path: ios_app/PVEClient-ios-unsigned.ipa
+          name: NodePilot-ios-unsigned-ipa
+          path: ios_app/NodePilot-ios-unsigned.ipa
           retention-days: 30
 
       - name: Publish GitHub Release on version tag
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: ios_app/PVEClient-ios-unsigned.ipa
+          files: ios_app/NodePilot-ios-unsigned.ipa
           generate_release_notes: true

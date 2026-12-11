@@ -179,16 +179,75 @@ struct SettingsHubView: View {
                     }
                     .pveCard()
 
+                    // Demo Mode Card
+                    Button {
+                        if appState.isDemoMode {
+                            Task { await appState.exitDemoMode() }
+                        } else {
+                            appState.enterDemoMode()
+                        }
+                    } label: {
+                        HStack(spacing: 14) {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                                    .fill(Color.blue.opacity(0.16))
+                                    .frame(width: 44, height: 44)
+                                Image(systemName: "sparkles")
+                                    .font(.title3)
+                                    .foregroundStyle(.blue)
+                            }
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 6) {
+                                    Text(appState.isDemoMode ? "退出演示模式" : "体验演示集群 (Demo Mode)")
+                                        .font(.headline)
+                                        .foregroundStyle(.primary)
+                                    if appState.isDemoMode {
+                                        Text("运行中")
+                                            .font(.caption2.bold())
+                                            .foregroundStyle(.orange)
+                                            .padding(.horizontal, 7)
+                                            .padding(.vertical, 2)
+                                            .background(Color.orange.opacity(0.15), in: Capsule())
+                                    }
+                                }
+                                Text("无需真实服务器即可完整体验监控、创建/编辑 VM、快照与备份")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                        .pveCard()
+                    }
+                    .buttonStyle(.plain)
+
                     // About Card
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("系统信息")
+                        Text("关于 NodePilot")
                             .font(.subheadline.weight(.bold))
                             .foregroundStyle(.secondary)
-                        infoRow("版本", Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0")
+                        infoRow("版本", "\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0") (\(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"))")
                         Divider()
                         infoRow("内核架构", "SwiftUI + Go tsnet (XCFramework)")
                         Divider()
                         infoRow("本地代理", appState.bridgeReady ? "127.0.0.1:\(appState.bridge.port)" : "未启动")
+                        Divider()
+                        NavigationLink {
+                            OpenSourceLicensesView()
+                        } label: {
+                            HStack {
+                                Text("开源许可 (Open Source Licenses)")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.primary)
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
                     }
                     .pveCard()
                 }
