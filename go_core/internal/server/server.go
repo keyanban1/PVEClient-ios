@@ -23,10 +23,11 @@ import (
 
 // Config holds initialization options for the local bridge server.
 type Config struct {
-	StateDir string `json:"stateDir"`
-	LogDir   string `json:"logDir,omitempty"`
-	BindAddr string `json:"bindAddr,omitempty"` // default "127.0.0.1:0"
-	Token    string `json:"token,omitempty"`    // optional fixed token for local debugging
+	StateDir       string `json:"stateDir"`
+	LogDir         string `json:"logDir,omitempty"`
+	BindAddr       string `json:"bindAddr,omitempty"`       // default "127.0.0.1:0"
+	Token          string `json:"token,omitempty"`          // optional fixed token for local debugging
+	LoggingEnabled *bool  `json:"loggingEnabled,omitempty"` // defaults to true
 }
 
 // StartInfo is returned to the host app after starting the bridge server.
@@ -56,6 +57,9 @@ func New(cfg Config) (*BridgeServer, error) {
 		logDir = cfg.StateDir
 	}
 	logger := applog.New(logDir)
+	if cfg.LoggingEnabled != nil {
+		logger.SetEnabled(*cfg.LoggingEnabled)
+	}
 	tsMgr := tsmanager.NewManager(cfg.StateDir, logger)
 	srv, err := NewWithDialer(tsMgr, tsMgr, logger)
 	if err != nil {
@@ -176,6 +180,7 @@ func (s *BridgeServer) buildMux() http.Handler {
 	mux.Handle("/_bridge/health", s.requireAuth(http.HandlerFunc(s.handleHealth)))
 	mux.Handle("/_bridge/logs", s.requireAuth(http.HandlerFunc(s.handleLogs)))
 	mux.Handle("/_bridge/logs/clear", s.requireAuth(http.HandlerFunc(s.handleLogsClear)))
+	mux.Handle("/_bridge/logs/config", s.requireAuth(http.HandlerFunc(s.handleLogsConfig)))
 	mux.Handle("/_bridge/ts/start", s.requireAuth(http.HandlerFunc(s.handleTSStart)))
 	mux.Handle("/_bridge/ts/stop", s.requireAuth(http.HandlerFunc(s.handleTSStop)))
 	mux.Handle("/_bridge/ts/logout", s.requireAuth(http.HandlerFunc(s.handleTSLogout)))
@@ -256,6 +261,22 @@ func (s *BridgeServer) handleLogsClear(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *BridgeServer) handleLogsConfig(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "POST required"})
+		return
+	}
+	var payload struct {
+		Enabled bool `json:"enabled"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
+	s.logger.SetEnabled(payload.Enabled)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "enabled": s.logger.IsEnabled()})
 }
 
 func (s *BridgeServer) handleTSStart(w http.ResponseWriter, r *http.Request) {

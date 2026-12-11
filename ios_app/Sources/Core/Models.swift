@@ -216,6 +216,7 @@ struct GoLogEntry: Codable, Equatable {
 }
 
 struct GoLogSnapshot: Codable, Equatable {
+    let enabled: Bool?
     let entries: [GoLogEntry]
     let total: Int
     let fileBytes: Int64
@@ -274,9 +275,12 @@ struct PveRrdPoint: Identifiable, Equatable {
     var id: Int { time }
     let time: Int
     let cpuPercent: Double
+    let loadAvg: Double
     let memPercent: Double
     let netIn: Double
     let netOut: Double
+    let diskRead: Double
+    let diskWrite: Double
 
     var date: Date { Date(timeIntervalSince1970: TimeInterval(time)) }
 }
@@ -290,8 +294,48 @@ struct PveStorage: Identifiable, Equatable {
     let used: Int64
     let total: Int64
     let active: Bool
+    let shared: Bool
 
     var usageRatio: Double { total > 0 ? min(1, max(0, Double(used) / Double(total))) : 0 }
+
+    var contentTags: [String] {
+        content.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    }
+}
+
+struct PveStorageContentItem: Identifiable, Equatable {
+    var id: String { volid }
+    let volid: String
+    let storage: String
+    let content: String // backup | iso | vztmpl | images | rootdir | snippets
+    let size: Int64
+    let format: String
+    let vmid: Int?
+    let ctime: Int
+    let notes: String
+    let isProtected: Bool
+
+    var displayName: String {
+        if let slash = volid.lastIndex(of: "/") {
+            return String(volid[volid.index(after: slash)...])
+        }
+        if let colon = volid.firstIndex(of: ":") {
+            return String(volid[volid.index(after: colon)...])
+        }
+        return volid
+    }
+
+    var contentLabel: String {
+        switch content {
+        case "backup": return "备份"
+        case "iso": return "ISO 镜像"
+        case "vztmpl": return "CT 模板"
+        case "images": return "VM 磁盘"
+        case "rootdir": return "CT 卷"
+        case "snippets": return "片段"
+        default: return content
+        }
+    }
 }
 
 struct PveTask: Identifiable, Equatable {
@@ -382,6 +426,18 @@ enum Formatters {
             idx += 1
         }
         return idx == 0 ? "\(Int(v)) B" : String(format: "%.1f %@", v, units[idx])
+    }
+
+    static func rate(_ bytesPerSec: Double) -> String {
+        guard bytesPerSec > 0 else { return "0 B/s" }
+        let units = ["B/s", "KB/s", "MB/s", "GB/s"]
+        var v = bytesPerSec
+        var idx = 0
+        while v >= 1024 && idx < units.count - 1 {
+            v /= 1024
+            idx += 1
+        }
+        return idx == 0 ? "\(Int(v)) B/s" : String(format: "%.1f %@", v, units[idx])
     }
 
     static func percent(_ ratio: Double) -> String {

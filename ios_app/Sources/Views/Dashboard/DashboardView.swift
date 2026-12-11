@@ -258,8 +258,23 @@ struct DashboardView: View {
 
     private func ringGaugesRow(_ snap: PveClusterSnapshot) -> some View {
         let memRatio = snap.totalMem > 0 ? Double(snap.usedMem) / Double(snap.totalMem) : 0
-        let totalDisk = snap.storages.reduce(Int64(0)) { $0 + $1.total }
-        let usedDisk = snap.storages.reduce(Int64(0)) { $0 + $1.used }
+
+        // Deduplicate shared storages across nodes and count only active storages with valid capacity.
+        var seenShared = Set<String>()
+        var totalDisk: Int64 = 0
+        var usedDisk: Int64 = 0
+        for st in snap.storages where st.active && st.total > 0 {
+            if st.shared {
+                if seenShared.contains(st.storage) { continue }
+                seenShared.insert(st.storage)
+            }
+            totalDisk += st.total
+            usedDisk += st.used
+        }
+        if totalDisk == 0 {
+            totalDisk = snap.nodes.reduce(Int64(0)) { $0 + $1.maxDisk }
+            usedDisk = snap.nodes.reduce(Int64(0)) { $0 + $1.disk }
+        }
         let diskRatio = totalDisk > 0 ? Double(usedDisk) / Double(totalDisk) : 0
 
         return HStack(spacing: 10) {
@@ -277,7 +292,7 @@ struct DashboardView: View {
             )
             RingGaugeCard(
                 title: "存储",
-                subtitle: totalDisk > 0 ? Formatters.bytes(usedDisk) : "--",
+                subtitle: totalDisk > 0 ? "\(Formatters.bytes(usedDisk))/\(Formatters.bytes(totalDisk))" : "--",
                 ratio: diskRatio,
                 tint: .purple
             )
@@ -355,21 +370,39 @@ struct NodeDetailView: View {
     @State private var pveVersion = "--"
     @State private var kernelVersion = "--"
     @State private var cpuModel = "--"
+    @State private var rootfsUsed: Int64 = 0
+    @State private var rootfsTotal: Int64 = 0
     @State private var pendingPowerCommand: (cmd: String, label: String)?
     @State private var alertMessage: String?
 
+    private var nodeStorageTotals: (used: Int64, total: Int64, ratio: Double) {
+        let pools = (appState.snapshot?.storages ?? []).filter {
+            $0.node == node.node && $0.active && $0.total > 0
+        }
+        if !pools.isEmpty {
+            let u = pools.reduce(Int64(0)) { $0 + $1.used }
+            let t = pools.reduce(Int64(0)) { $0 + $1.total }
+            return (u, t, t > 0 ? Double(u) / Double(t) : 0)
+        }
+        let u = rootfsTotal > 0 ? rootfsUsed : node.disk
+        let t = rootfsTotal > 0 ? rootfsTotal : node.maxDisk
+        return (u, t, t > 0 ? Double(u) / Double(t) : 0)
+    }
+
     var body: some View {
+        let stTotals = nodeStorageTotals
         ScrollView {
             VStack(spacing: 14) {
                 HStack(spacing: 10) {
                     RingGaugeCard(title: "CPU", subtitle: "\(node.maxCpu) 核", ratio: node.cpu, tint: .blue)
-                    RingGaugeCard(title: "内存", subtitle: Formatters.bytes(node.mem), ratio: node.memRatio, tint: .teal)
-                    RingGaugeCard(title: "系统盘", subtitle: Formatters.bytes(node.disk), ratio: node.diskRatio, tint: .purple)
+                    RingGaugeCard(title: "内存", subtitle: "\(Formatters.bytes(node.mem))/\(Formatters.bytes(node.maxMem))", ratio: node.memRatio, tint: .teal)
+                    RingGaugeCard(title: "存储", subtitle: "\(Formatters.bytes(stTotals.used))/\(Formatters.bytes(stTotals.total))", ratio: stTotals.ratio, tint: .purple)
                 }
 
                 RrdChartCard(
                     title: "节点资源趋势",
                     points: rrdPoints,
+                    availableMetrics: [.cpu, .load, .memory, .network],
                     timeframe: $timeframe,
                     isLoading: isLoadingRrd
                 ) {
@@ -413,6 +446,8 @@ struct NodeDetailView: View {
                         .font(.subheadline.weight(.bold))
                         .foregroundStyle(.secondary)
                     infoRow("运行时间", Formatters.uptime(node.uptime))
+                    Divider()
+                    infoRow("根文件系统 (/)", "\(Formatters.bytes(rootfsTotal > 0 ? rootfsUsed : node.disk)) / \(Formatters.bytes(rootfsTotal > 0 ? rootfsTotal : node.maxDisk))")
                     Divider()
                     infoRow("CPU 型号", cpuModel)
                     Divider()
@@ -473,6 +508,10 @@ struct NodeDetailView: View {
             kernelVersion = statusDict["kversion"] as? String ?? "--"
             if let cpu = statusDict["cpuinfo"] as? [String: Any] {
                 cpuModel = cpu["model"] as? String ?? "--"
+            }
+            if let rootfs = statusDict["rootfs"] as? [String: Any] {
+                rootfsUsed = (rootfs["used"] as? NSNumber)?.int64Value ?? 0
+                rootfsTotal = (rootfs["total"] as? NSNumber)?.int64Value ?? 0
             }
         } catch {
             AppLogger.shared.error("pve", "Load node detail failed: \(error.localizedDescription)")

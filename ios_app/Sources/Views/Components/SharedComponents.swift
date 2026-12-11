@@ -191,14 +191,37 @@ private struct RouteSelectionSheet: View {
     }
 }
 
-// MARK: - Native Swift Charts RRD Card
+// MARK: - Interactive Multi-Metric Swift Charts RRD Card
+
+enum RrdMetricKind: String, CaseIterable, Identifiable {
+    case cpu
+    case load
+    case memory
+    case network
+    case diskIO
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .cpu: return "CPU 利用率"
+        case .load: return "服务器负载"
+        case .memory: return "内存使用率"
+        case .network: return "网络流量"
+        case .diskIO: return "磁盘 IO"
+        }
+    }
+}
 
 struct RrdChartCard: View {
     let title: String
     let points: [PveRrdPoint]
+    let availableMetrics: [RrdMetricKind]
     @Binding var timeframe: String
     let isLoading: Bool
     let onReload: () -> Void
+
+    @State private var selectedMetric: RrdMetricKind = .cpu
 
     private let timeframes: [(String, String)] = [
         ("hour", "1时"),
@@ -206,6 +229,22 @@ struct RrdChartCard: View {
         ("week", "7天"),
         ("month", "30天")
     ]
+
+    init(
+        title: String,
+        points: [PveRrdPoint],
+        availableMetrics: [RrdMetricKind] = [.cpu, .memory, .network, .diskIO],
+        timeframe: Binding<String>,
+        isLoading: Bool,
+        onReload: @escaping () -> Void
+    ) {
+        self.title = title
+        self.points = points
+        self.availableMetrics = availableMetrics
+        self._timeframe = timeframe
+        self.isLoading = isLoading
+        self.onReload = onReload
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -219,71 +258,172 @@ struct RrdChartCard: View {
                     }
                 }
                 .pickerStyle(.segmented)
-                .frame(maxWidth: 210)
+                .frame(maxWidth: 200)
                 .onChange(of: timeframe) { _ in onReload() }
             }
 
-            HStack(spacing: 16) {
-                Label("CPU %", systemImage: "circle.fill")
-                    .font(.caption)
-                    .foregroundStyle(.blue)
-                Label("内存 %", systemImage: "circle.fill")
-                    .font(.caption)
-                    .foregroundStyle(.teal)
+            // Clickable metric selector pills
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(availableMetrics) { metric in
+                        let active = selectedMetric == metric
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                selectedMetric = metric
+                            }
+                        } label: {
+                            Text(metric.label)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(active ? .white : .secondary)
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 6)
+                                .background(
+                                    active ? Color.accentColor : AppTheme.cardElevated,
+                                    in: Capsule()
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
             }
+
+            legendRow
 
             if isLoading {
                 ProgressView()
-                    .frame(maxWidth: .infinity, minHeight: 170)
+                    .frame(maxWidth: .infinity, minHeight: 185)
             } else if points.isEmpty {
                 Text("暂无历史监控数据")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, minHeight: 170)
+                    .frame(maxWidth: .infinity, minHeight: 185)
             } else {
-                Chart {
-                    ForEach(points) { pt in
-                        AreaMark(
-                            x: .value("时间", pt.date),
-                            y: .value("CPU", pt.cpuPercent)
-                        )
-                        .foregroundStyle(
-                            LinearGradient(
-                                colors: [Color.blue.opacity(0.28), Color.blue.opacity(0.02)],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                        )
-                        LineMark(
-                            x: .value("时间", pt.date),
-                            y: .value("CPU", pt.cpuPercent)
-                        )
-                        .foregroundStyle(.blue)
-                        .lineStyle(StrokeStyle(lineWidth: 2))
+                chartBody
+                    .frame(height: 185)
+            }
+        }
+        .padding(.vertical, 4)
+        .onAppear {
+            if !availableMetrics.contains(selectedMetric), let first = availableMetrics.first {
+                selectedMetric = first
+            }
+        }
+    }
 
-                        LineMark(
-                            x: .value("时间", pt.date),
-                            y: .value("内存", pt.memPercent)
-                        )
-                        .foregroundStyle(.teal)
-                        .lineStyle(StrokeStyle(lineWidth: 2))
-                    }
-                }
-                .chartYScale(domain: 0...100)
-                .chartYAxis {
-                    AxisMarks(values: [0, 25, 50, 75, 100]) { val in
-                        AxisGridLine()
-                        AxisValueLabel {
-                            if let intVal = val.as(Int.self) {
-                                Text("\(intVal)%").font(.caption2)
-                            }
+    @ViewBuilder
+    private var legendRow: some View {
+        let last = points.last
+        HStack(spacing: 14) {
+            switch selectedMetric {
+            case .cpu:
+                Label("CPU \(String(format: "%.1f%%", last?.cpuPercent ?? 0))", systemImage: "circle.fill")
+                    .foregroundStyle(.blue)
+            case .load:
+                Label("负载 \(String(format: "%.2f", last?.loadAvg ?? 0))", systemImage: "circle.fill")
+                    .foregroundStyle(.orange)
+            case .memory:
+                Label("内存 \(String(format: "%.1f%%", last?.memPercent ?? 0))", systemImage: "circle.fill")
+                    .foregroundStyle(.teal)
+            case .network:
+                Label("入 \(Formatters.rate(last?.netIn ?? 0))", systemImage: "circle.fill")
+                    .foregroundStyle(.blue)
+                Label("出 \(Formatters.rate(last?.netOut ?? 0))", systemImage: "circle.fill")
+                    .foregroundStyle(.green)
+            case .diskIO:
+                Label("读 \(Formatters.rate(last?.diskRead ?? 0))", systemImage: "circle.fill")
+                    .foregroundStyle(.purple)
+                Label("写 \(Formatters.rate(last?.diskWrite ?? 0))", systemImage: "circle.fill")
+                    .foregroundStyle(.orange)
+            }
+        }
+        .font(.caption.monospacedDigit().weight(.medium))
+    }
+
+    @ViewBuilder
+    private var chartBody: some View {
+        switch selectedMetric {
+        case .cpu:
+            percentChart(color: .blue) { $0.cpuPercent }
+        case .memory:
+            percentChart(color: .teal) { $0.memPercent }
+        case .load:
+            let peak = max(1.0, (points.map(\.loadAvg).max() ?? 1.0) * 1.2)
+            Chart(points) { pt in
+                AreaMark(x: .value("时间", pt.date), y: .value("负载", pt.loadAvg))
+                    .foregroundStyle(
+                        LinearGradient(colors: [Color.orange.opacity(0.28), Color.orange.opacity(0.02)], startPoint: .top, endPoint: .bottom)
+                    )
+                LineMark(x: .value("时间", pt.date), y: .value("负载", pt.loadAvg))
+                    .foregroundStyle(.orange)
+                    .lineStyle(StrokeStyle(lineWidth: 2))
+            }
+            .chartYScale(domain: 0...peak)
+        case .network:
+            let maxRate = max(1024.0, (points.map { max($0.netIn, $0.netOut) }.max() ?? 1024.0) * 1.15)
+            Chart(points) { pt in
+                LineMark(x: .value("时间", pt.date), y: .value("速率", pt.netIn), series: .value("方向", "入站"))
+                    .foregroundStyle(.blue)
+                    .lineStyle(StrokeStyle(lineWidth: 2))
+                LineMark(x: .value("时间", pt.date), y: .value("速率", pt.netOut), series: .value("方向", "出站"))
+                    .foregroundStyle(.green)
+                    .lineStyle(StrokeStyle(lineWidth: 2))
+            }
+            .chartYScale(domain: 0...maxRate)
+            .chartYAxis {
+                AxisMarks(position: .leading) { val in
+                    AxisGridLine()
+                    AxisValueLabel {
+                        if let v = val.as(Double.self) {
+                            Text(Formatters.rate(v)).font(.caption2)
                         }
                     }
                 }
-                .frame(height: 180)
+            }
+        case .diskIO:
+            let maxIO = max(1024.0, (points.map { max($0.diskRead, $0.diskWrite) }.max() ?? 1024.0) * 1.15)
+            Chart(points) { pt in
+                LineMark(x: .value("时间", pt.date), y: .value("速率", pt.diskRead), series: .value("操作", "读取"))
+                    .foregroundStyle(.purple)
+                    .lineStyle(StrokeStyle(lineWidth: 2))
+                LineMark(x: .value("时间", pt.date), y: .value("速率", pt.diskWrite), series: .value("操作", "写入"))
+                    .foregroundStyle(.orange)
+                    .lineStyle(StrokeStyle(lineWidth: 2))
+            }
+            .chartYScale(domain: 0...maxIO)
+            .chartYAxis {
+                AxisMarks(position: .leading) { val in
+                    AxisGridLine()
+                    AxisValueLabel {
+                        if let v = val.as(Double.self) {
+                            Text(Formatters.rate(v)).font(.caption2)
+                        }
+                    }
+                }
             }
         }
-        .padding(.vertical, 6)
+    }
+
+    private func percentChart(color: Color, value: @escaping (PveRrdPoint) -> Double) -> some View {
+        Chart(points) { pt in
+            AreaMark(x: .value("时间", pt.date), y: .value("百分比", value(pt)))
+                .foregroundStyle(
+                    LinearGradient(colors: [color.opacity(0.28), color.opacity(0.02)], startPoint: .top, endPoint: .bottom)
+                )
+            LineMark(x: .value("时间", pt.date), y: .value("百分比", value(pt)))
+                .foregroundStyle(color)
+                .lineStyle(StrokeStyle(lineWidth: 2))
+        }
+        .chartYScale(domain: 0...100)
+        .chartYAxis {
+            AxisMarks(values: [0, 25, 50, 75, 100]) { val in
+                AxisGridLine()
+                AxisValueLabel {
+                    if let intVal = val.as(Int.self) {
+                        Text("\(intVal)%").font(.caption2)
+                    }
+                }
+            }
+        }
     }
 }
 

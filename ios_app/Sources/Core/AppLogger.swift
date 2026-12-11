@@ -30,11 +30,27 @@ final class AppLogger: @unchecked Sendable {
     private let lock = NSLock()
     private let osLog = Logger(subsystem: "com.pveclient.ios", category: "PVEClient")
     private var entries: [UnifiedLogEntry] = []
+    private var _isEnabled: Bool
     private let maxEntries = 1500
     private let maxFileBytes: UInt64 = 2 * 1024 * 1024
     private let isoFormatter: ISO8601DateFormatter
     let logDirectory: URL
     private let logFileURL: URL
+    private static let enabledKey = "app_logging_enabled_v1"
+
+    var isEnabled: Bool {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return _isEnabled
+        }
+        set {
+            lock.lock()
+            _isEnabled = newValue
+            lock.unlock()
+            UserDefaults.standard.set(newValue, forKey: Self.enabledKey)
+        }
+    }
 
     private static let sanitizeRules: [(NSRegularExpression, String)] = {
         let specs: [(String, String)] = [
@@ -52,6 +68,9 @@ final class AppLogger: @unchecked Sendable {
     }()
 
     private init() {
+        let saved = UserDefaults.standard.object(forKey: Self.enabledKey) as? Bool
+        self._isEnabled = saved ?? true
+
         let fmt = ISO8601DateFormatter()
         fmt.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         self.isoFormatter = fmt
@@ -74,6 +93,7 @@ final class AppLogger: @unchecked Sendable {
     }
 
     func log(_ level: LogLevel, category: String, _ message: String) {
+        guard isEnabled else { return }
         let clean = Self.sanitize(message).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
 

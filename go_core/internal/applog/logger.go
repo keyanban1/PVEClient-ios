@@ -20,6 +20,7 @@ type Entry struct {
 
 // Snapshot is returned by GET /_bridge/logs.
 type Snapshot struct {
+	Enabled   bool    `json:"enabled"`
 	Entries   []Entry `json:"entries"`
 	Total     int     `json:"total"`
 	FileBytes int64   `json:"fileBytes"`
@@ -55,6 +56,7 @@ func Sanitize(msg string) string {
 // Logger captures Go core & tsnet logs in a thread-safe ring buffer and an optional rotating file.
 type Logger struct {
 	mu         sync.Mutex
+	enabled    bool
 	entries    []Entry
 	maxEntries int
 	filePath   string
@@ -64,6 +66,7 @@ type Logger struct {
 // New creates a Logger optionally writing to <logDir>/go_core.log.
 func New(logDir string) *Logger {
 	l := &Logger{
+		enabled:    true,
 		entries:    make([]Entry, 0, 256),
 		maxEntries: defaultMaxEntries,
 		maxBytes:   defaultMaxBytes,
@@ -76,11 +79,38 @@ func New(logDir string) *Logger {
 	return l
 }
 
-// Log records a sanitized log entry.
+// SetEnabled toggles whether new log entries are collected.
+func (l *Logger) SetEnabled(enabled bool) {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	l.enabled = enabled
+	l.mu.Unlock()
+}
+
+// IsEnabled reports whether log collection is active.
+func (l *Logger) IsEnabled() bool {
+	if l == nil {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.enabled
+}
+
+// Log records a sanitized log entry when logging is enabled.
 func (l *Logger) Log(level, category, format string, args ...any) {
 	if l == nil {
 		return
 	}
+	l.mu.Lock()
+	if !l.enabled {
+		l.mu.Unlock()
+		return
+	}
+	l.mu.Unlock()
+
 	raw := format
 	if len(args) > 0 {
 		raw = fmt.Sprintf(format, args...)
@@ -99,6 +129,9 @@ func (l *Logger) Log(level, category, format string, args ...any) {
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if !l.enabled {
+		return
+	}
 
 	if len(l.entries) >= l.maxEntries {
 		// Drop oldest 10% to keep append amortized O(1).
@@ -152,6 +185,7 @@ func (l *Logger) Snapshot(limit int) Snapshot {
 		}
 	}
 	return Snapshot{
+		Enabled:   l.enabled,
 		Entries:   out,
 		Total:     total,
 		FileBytes: fileBytes,

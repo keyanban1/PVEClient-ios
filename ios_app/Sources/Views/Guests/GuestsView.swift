@@ -268,8 +268,37 @@ struct GuestDetailView: View {
 
                     HStack(spacing: 10) {
                         RingGaugeCard(title: "CPU", subtitle: "\(g.cpus) vCPU", ratio: g.cpu, tint: .blue)
-                        RingGaugeCard(title: "内存", subtitle: Formatters.bytes(g.mem), ratio: g.memRatio, tint: .teal)
-                        RingGaugeCard(title: "配额", subtitle: Formatters.bytes(g.maxDisk), ratio: g.maxDisk > 0 ? Double(g.disk) / Double(g.maxDisk) : 0, tint: .purple)
+                        RingGaugeCard(title: "内存", subtitle: "\(Formatters.bytes(g.mem))/\(Formatters.bytes(g.maxMem))", ratio: g.memRatio, tint: .teal)
+                        if g.type == .lxc && g.maxDisk > 0 {
+                            RingGaugeCard(
+                                title: "磁盘占用",
+                                subtitle: "\(Formatters.bytes(g.disk))/\(Formatters.bytes(g.maxDisk))",
+                                ratio: Double(g.disk) / Double(g.maxDisk),
+                                tint: .purple
+                            )
+                        } else {
+                            // QEMU VMs report disk=0 from PVE; show allocated disk quota clearly instead of a misleading 0% ring.
+                            VStack(spacing: 8) {
+                                ZStack {
+                                    Circle()
+                                        .fill(Color.purple.opacity(0.15))
+                                        .frame(width: 62, height: 62)
+                                    Image(systemName: "internaldrive.fill")
+                                        .font(.title3)
+                                        .foregroundStyle(.purple)
+                                }
+                                VStack(spacing: 2) {
+                                    Text(Formatters.bytes(g.maxDisk))
+                                        .font(.caption.weight(.bold).monospacedDigit())
+                                        .lineLimit(1)
+                                    Text("已分配磁盘")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            .frame(maxWidth: .infinity)
+                            .pveCard(padding: 12, cornerRadius: 18)
+                        }
                     }
 
                     HStack {
@@ -391,6 +420,7 @@ struct GuestDetailView: View {
                 RrdChartCard(
                     title: "历史监控图表",
                     points: rrdPoints,
+                    availableMetrics: [.cpu, .memory, .network, .diskIO],
                     timeframe: $timeframe,
                     isLoading: isLoadingRrd
                 ) {

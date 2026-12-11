@@ -38,10 +38,11 @@ final class BridgeClient {
         let tsStateDir = appSupport.appendingPathComponent("tsnet", isDirectory: true)
         try? FileManager.default.createDirectory(at: tsStateDir, withIntermediateDirectories: true)
 
-        let payload: [String: String] = [
+        let payload: [String: Any] = [
             "stateDir": tsStateDir.path,
             "logDir": AppLogger.shared.logDirectory.path,
-            "bindAddr": "127.0.0.1:0"
+            "bindAddr": "127.0.0.1:0",
+            "loggingEnabled": AppLogger.shared.isEnabled
         ]
         let data = try JSONSerialization.data(withJSONObject: payload)
         let jsonStr = String(data: data, encoding: .utf8) ?? "{}"
@@ -176,6 +177,14 @@ final class BridgeClient {
 
     func clearGoLogs() async throws {
         let _: [String: Bool] = try await requestJSON(method: "POST", path: "/_bridge/logs/clear")
+    }
+
+    func setGoLoggingEnabled(_ enabled: Bool) async throws {
+        let _: [String: Bool] = try await requestJSON(
+            method: "POST",
+            path: "/_bridge/logs/config",
+            body: ["enabled": enabled]
+        )
     }
 
     // MARK: - Console URL Builders

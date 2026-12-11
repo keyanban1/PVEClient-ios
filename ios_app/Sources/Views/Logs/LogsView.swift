@@ -9,6 +9,7 @@ struct SettingsHubView: View {
     @State private var editingServer: ServerProfile?
     @State private var totalLogBytes: Int64 = 0
     @State private var totalLogCount: Int = 0
+    @State private var loggingEnabled: Bool = AppLogger.shared.isEnabled
 
     var body: some View {
         NavigationStack {
@@ -140,9 +141,17 @@ struct SettingsHubView: View {
                                     .foregroundStyle(.orange)
                             }
                             VStack(alignment: .leading, spacing: 3) {
-                                Text("诊断日志收集与清理")
-                                    .font(.headline)
-                                    .foregroundStyle(.primary)
+                                HStack(spacing: 6) {
+                                    Text("诊断日志收集与清理")
+                                        .font(.headline)
+                                        .foregroundStyle(.primary)
+                                    Text(loggingEnabled ? "收集中" : "已关闭")
+                                        .font(.caption2.bold())
+                                        .foregroundStyle(loggingEnabled ? .green : .secondary)
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 2)
+                                        .background((loggingEnabled ? Color.green : Color.secondary).opacity(0.15), in: Capsule())
+                                }
                                 Text("已收集 \(totalLogCount) 条 · 占用 \(Formatters.bytes(totalLogBytes)) · 一键分享/清空")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
@@ -219,6 +228,7 @@ struct SettingsHubView: View {
     }
 
     private func refreshLogFootprint() async {
+        loggingEnabled = AppLogger.shared.isEnabled
         let swiftEntries = AppLogger.shared.swiftEntries()
         let swiftBytes = AppLogger.shared.swiftFileBytes()
         let goSnap = try? await appState.bridge.fetchGoLogs(limit: 1)
@@ -234,6 +244,7 @@ struct LogsCenterView: View {
 
     @State private var goSnapshot: GoLogSnapshot?
     @State private var entries: [UnifiedLogEntry] = []
+    @State private var loggingEnabled: Bool = AppLogger.shared.isEnabled
     @State private var sourceFilter = "ALL"
     @State private var levelFilter = "ALL"
     @State private var searchText = ""
@@ -266,15 +277,24 @@ struct LogsCenterView: View {
             LazyVStack(spacing: 12) {
                 // Header & Action Card
                 VStack(alignment: .leading, spacing: 12) {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("已收集 \(entries.count) 条日志")
+                    Toggle(isOn: $loggingEnabled) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("开启诊断日志收集")
                                 .font(.headline)
-                            Text("磁盘占用 \(Formatters.bytes(totalDiskBytes)) · 自动脱敏 Token/密码")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                            Text(
+                                loggingEnabled
+                                ? "已收集 \(entries.count) 条 · 占用 \(Formatters.bytes(totalDiskBytes))（自动脱敏密钥）"
+                                : "已关闭日志收集，不再记录新的 iOS 与 Go 内核日志"
+                            )
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                         }
-                        Spacer()
+                    }
+                    .onChange(of: loggingEnabled) { enabled in
+                        AppLogger.shared.isEnabled = enabled
+                        Task {
+                            try? await appState.bridge.setGoLoggingEnabled(enabled)
+                        }
                     }
 
                     HStack(spacing: 8) {

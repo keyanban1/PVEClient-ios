@@ -36,4 +36,20 @@ func TestSanitizeAndClear(t *testing.T) {
 	if after.Total != 0 || after.FileBytes != 0 {
 		t.Fatalf("expected empty logs after clear, got total=%d bytes=%d", after.Total, after.FileBytes)
 	}
+
+	// Disabling logger stops collecting new entries.
+	logger.SetEnabled(false)
+	logger.Info("proxy", "should not be recorded")
+	disabledSnap := logger.Snapshot(100)
+	if disabledSnap.Enabled || disabledSnap.Total != 0 || disabledSnap.FileBytes != 0 {
+		t.Fatalf("expected no entries when disabled, got %+v", disabledSnap)
+	}
+
+	// Re-enabling resumes collection.
+	logger.SetEnabled(true)
+	logger.Info("proxy", "recorded again")
+	enabledSnap := logger.Snapshot(100)
+	if !enabledSnap.Enabled || enabledSnap.Total != 1 {
+		t.Fatalf("expected 1 entry after re-enabling, got %+v", enabledSnap)
+	}
 }

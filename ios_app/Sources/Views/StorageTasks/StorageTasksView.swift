@@ -52,34 +52,43 @@ struct StorageTasksView: View {
             } else {
                 VStack(spacing: 10) {
                     ForEach(storages) { st in
-                        VStack(alignment: .leading, spacing: 10) {
-                            HStack {
-                                Circle()
-                                    .fill(st.active ? Color.green : Color.secondary)
-                                    .frame(width: 8, height: 8)
-                                Text(st.storage)
-                                    .font(.headline)
-                                Spacer()
-                                Text("\(st.type) · \(st.node)")
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(.secondary)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 3)
-                                    .background(AppTheme.cardElevated, in: Capsule())
+                        NavigationLink {
+                            StorageContentView(storage: st)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 10) {
+                                HStack {
+                                    Circle()
+                                        .fill(st.active ? Color.green : Color.secondary)
+                                        .frame(width: 8, height: 8)
+                                    Text(st.storage)
+                                        .font(.headline)
+                                        .foregroundStyle(.primary)
+                                    Spacer()
+                                    Text(st.shared ? "\(st.type) · 共享 · \(st.node)" : "\(st.type) · \(st.node)")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(.secondary)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3)
+                                        .background(AppTheme.cardElevated, in: Capsule())
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(.secondary)
+                                }
+                                CapsuleMetricBar(
+                                    label: "已用 \(Formatters.percent(st.usageRatio))",
+                                    valueText: "\(Formatters.bytes(st.used)) / \(Formatters.bytes(st.total))",
+                                    ratio: st.usageRatio,
+                                    tint: .purple
+                                )
+                                if !st.content.isEmpty {
+                                    Text("内容类型：\(st.content)")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
                             }
-                            CapsuleMetricBar(
-                                label: "已用 \(Formatters.percent(st.usageRatio))",
-                                valueText: "\(Formatters.bytes(st.used)) / \(Formatters.bytes(st.total))",
-                                ratio: st.usageRatio,
-                                tint: .purple
-                            )
-                            if !st.content.isEmpty {
-                                Text("内容类型：\(st.content)")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                            }
+                            .pveCard()
                         }
-                        .pveCard()
+                        .buttonStyle(.plain)
                     }
                 }
                 .padding(.horizontal, 16)

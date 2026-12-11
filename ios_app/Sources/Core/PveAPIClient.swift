@@ -525,9 +525,46 @@ final class PveAPIClient {
                 content: d["content"] as? String ?? "",
                 used: Self.asInt64(d["disk"] ?? d["used"]),
                 total: Self.asInt64(d["maxdisk"] ?? d["total"]),
-                active: (d["status"] as? String == "available") || (Self.asInt(d["active"]) == 1)
+                active: (d["status"] as? String == "available") || (Self.asInt(d["active"]) == 1),
+                shared: Self.asInt(d["shared"]) == 1
             )
         }.sorted { $0.storage < $1.storage }
+    }
+
+    func fetchStorageContent(node: String, storage: String) async throws -> [PveStorageContentItem] {
+        let encodedSt = storage.addingPercentEncoding(withAllowedCharacters: Self.formAllowed) ?? storage
+        let arr = try await getArray("/nodes/\(node)/storage/\(encodedSt)/content")
+        return arr.compactMap { d in
+            let volid = d["volid"] as? String ?? ""
+            guard !volid.isEmpty else { return nil }
+            let rawVmid = Self.asInt(d["vmid"])
+            return PveStorageContentItem(
+                volid: volid,
+                storage: storage,
+                content: d["content"] as? String ?? "",
+                size: Self.asInt64(d["size"]),
+                format: d["format"] as? String ?? "",
+                vmid: rawVmid > 0 ? rawVmid : nil,
+                ctime: Self.asInt(d["ctime"]),
+                notes: d["notes"] as? String ?? "",
+                isProtected: Self.asInt(d["protected"]) == 1
+            )
+        }.sorted { a, b in
+            if a.ctime != b.ctime { return a.ctime > b.ctime }
+            return a.displayName.localizedStandardCompare(b.displayName) == .orderedAscending
+        }
+    }
+
+    func deleteStorageVolume(node: String, storage: String, volid: String) async throws -> String {
+        AppLogger.shared.warn("pve", "Deleting storage volume \(volid) from \(node)/\(storage)")
+        let encodedSt = storage.addingPercentEncoding(withAllowedCharacters: Self.formAllowed) ?? storage
+        let encodedVol = volid.addingPercentEncoding(withAllowedCharacters: Self.formAllowed) ?? volid
+        let raw = try await perform(
+            method: "DELETE",
+            path: "/nodes/\(node)/storage/\(encodedSt)/content/\(encodedVol)",
+            form: nil
+        )
+        return raw as? String ?? ""
     }
 
     func fetchClusterTasks(limit: Int = 60) async throws -> [PveTask] {
@@ -640,15 +677,19 @@ final class PveAPIClient {
             let t = Self.asInt(d["time"])
             guard t > 0 else { return nil }
             let cpu = min(100, max(0, Self.asDouble(d["cpu"]) * 100))
+            let loadAvg = max(0, Self.asDouble(d["loadavg"]))
             let memUsed = Self.asDouble(d["memused"] ?? d["mem"])
             let memTotal = Self.asDouble(d["memtotal"] ?? d["maxmem"])
             let memPct = memTotal > 0 ? min(100, max(0, (memUsed / memTotal) * 100)) : 0
             return PveRrdPoint(
                 time: t,
                 cpuPercent: cpu,
+                loadAvg: loadAvg,
                 memPercent: memPct,
-                netIn: Self.asDouble(d["netin"]),
-                netOut: Self.asDouble(d["netout"])
+                netIn: max(0, Self.asDouble(d["netin"])),
+                netOut: max(0, Self.asDouble(d["netout"])),
+                diskRead: max(0, Self.asDouble(d["diskread"])),
+                diskWrite: max(0, Self.asDouble(d["diskwrite"]))
             )
         }
     }
