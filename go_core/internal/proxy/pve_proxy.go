@@ -1,7 +1,9 @@
 package proxy
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -71,6 +73,10 @@ func (p *PVEProxy) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			return nil
 		},
 		ErrorHandler: func(rw http.ResponseWriter, req *http.Request, proxyErr error) {
+			if errors.Is(proxyErr, context.Canceled) || errors.Is(req.Context().Err(), context.Canceled) {
+				p.logger.Log("DEBUG", "proxy", "HTTP %s %s via %s canceled by client", req.Method, subPath, route)
+				return
+			}
 			p.logger.Error("proxy", "HTTP %s %s via %s failed: %v", req.Method, subPath, route, proxyErr)
 			writeJSONError(rw, http.StatusBadGateway, fmt.Sprintf("upstream (%s) error: %v", route, proxyErr))
 		},

@@ -68,11 +68,13 @@ func TestHTTPProxyAuthInjection(t *testing.T) {
 
 func TestWebSocketProxyTunnel(t *testing.T) {
 	upgrader := websocket.Upgrader{CheckOrigin: func(r *http.Request) bool { return true }}
-	var gotAuth, gotPort string
+	var gotAuth, gotPort, gotTicket, gotRawQuery string
 
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotAuth = r.Header.Get("Authorization")
 		gotPort = r.URL.Query().Get("port")
+		gotTicket = r.URL.Query().Get("vncticket")
+		gotRawQuery = r.URL.RawQuery
 		conn, err := upgrader.Upgrade(w, r, nil)
 		if err != nil {
 			return
@@ -105,8 +107,9 @@ func TestWebSocketProxyTunnel(t *testing.T) {
 	bridgeSrv := httptest.NewServer(http.HandlerFunc(p.ServeWebSocket))
 	defer bridgeSrv.Close()
 
+	// Ensure base64 '+' in vncticket (encoded as %2B) survives intact to upstream as %2B.
 	wsURL := "ws" + strings.TrimPrefix(bridgeSrv.URL, "http") +
-		"/_bridge/ws/pve?targetPath=/api2/json/nodes/pve/lxc/101/vncwebsocket&port=5900&vncticket=abc"
+		"/_bridge/ws/pve?targetPath=/api2/json/nodes/pve/lxc/101/vncwebsocket&port=5900&vncticket=PVEVNC%3A6759%3Aab%2Bcd%2Fef%3D%3D"
 
 	clientConn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
 	if err != nil {
@@ -129,5 +132,11 @@ func TestWebSocketProxyTunnel(t *testing.T) {
 	}
 	if gotPort != "5900" {
 		t.Fatalf("expected port=5900 forwarded, got %q", gotPort)
+	}
+	if gotTicket != "PVEVNC:6759:ab+cd/ef==" {
+		t.Fatalf("expected exact vncticket with '+', got %q (raw=%q)", gotTicket, gotRawQuery)
+	}
+	if !strings.Contains(gotRawQuery, "%2B") {
+		t.Fatalf("expected %%2B in upstream raw query, got %q", gotRawQuery)
 	}
 }

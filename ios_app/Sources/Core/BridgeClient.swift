@@ -179,29 +179,41 @@ final class BridgeClient {
 
     // MARK: - Console URL Builders
 
+    private static let strictQueryAllowed: CharacterSet = {
+        var cs = CharacterSet.alphanumerics
+        cs.insert(charactersIn: "-._~")
+        return cs
+    }()
+
+    private static func strictEncodeQuery(_ items: [(String, String)]) -> String {
+        items.map { k, v in
+            let ek = k.addingPercentEncoding(withAllowedCharacters: strictQueryAllowed) ?? k
+            let ev = v.addingPercentEncoding(withAllowedCharacters: strictQueryAllowed) ?? v
+            return "\(ek)=\(ev)"
+        }.joined(separator: "&")
+    }
+
     func buildNoVncURL(targetPath: String, vncPort: Int, vncTicket: String) -> URL? {
-        var comps = URLComponents(string: "\(baseURLString)/_bridge/novnc/index.html")
-        comps?.queryItems = [
-            URLQueryItem(name: "targetPath", value: targetPath),
-            URLQueryItem(name: "port", value: "\(vncPort)"),
-            URLQueryItem(name: "vncticket", value: vncTicket),
-            URLQueryItem(name: "password", value: vncTicket),
-            URLQueryItem(name: "token", value: token),
-            URLQueryItem(name: "scale", value: "1")
-        ]
-        return comps?.url
+        let query = Self.strictEncodeQuery([
+            ("targetPath", targetPath),
+            ("port", "\(vncPort)"),
+            ("vncticket", vncTicket),
+            ("password", vncTicket),
+            ("token", token),
+            ("scale", "1")
+        ])
+        return URL(string: "\(baseURLString)/_bridge/novnc/index.html?\(query)")
     }
 
     func buildXtermURL(targetPath: String, termPort: Int, termTicket: String, user: String) -> URL? {
-        var comps = URLComponents(string: "\(baseURLString)/_bridge/xterm/index.html")
-        comps?.queryItems = [
-            URLQueryItem(name: "targetPath", value: targetPath),
-            URLQueryItem(name: "port", value: "\(termPort)"),
-            URLQueryItem(name: "vncticket", value: termTicket),
-            URLQueryItem(name: "user", value: user),
-            URLQueryItem(name: "token", value: token)
-        ]
-        return comps?.url
+        let query = Self.strictEncodeQuery([
+            ("targetPath", targetPath),
+            ("port", "\(termPort)"),
+            ("vncticket", termTicket),
+            ("user", user),
+            ("token", token)
+        ])
+        return URL(string: "\(baseURLString)/_bridge/xterm/index.html?\(query)")
     }
 
     // MARK: - Internal HTTP Helper

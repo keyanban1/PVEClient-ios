@@ -6,33 +6,130 @@ struct CreateVmView: View {
 
     var onCreated: ((String, String, String) -> Void)?
 
+    // 1. General
     @State private var selectedNode = ""
     @State private var vmidText = "100"
     @State private var name = ""
-    @State private var osType = "l26"
-    @State private var selectedIso = ""
-    @State private var cores = 2
-    @State private var memoryMB = 2048
-    @State private var selectedStorage = ""
-    @State private var diskSizeGB = 32
-    @State private var selectedBridge = "vmbr0"
+    @State private var selectedPool = ""
+    @State private var tags = ""
+    @State private var descriptionText = ""
+    @State private var onBoot = false
     @State private var startAfterCreate = false
 
+    // 2. OS
+    @State private var mediaMode = "iso" // iso | cdrom | none
+    @State private var selectedIso = ""
+    @State private var osType = "l26"
+
+    // 3. System
+    @State private var vga = "std"
+    @State private var machine = "i440fx"
+    @State private var bios = "seabios"
+    @State private var addEfiDisk = true
+    @State private var efiStorage = ""
+    @State private var preEnrolledKeys = true
+    @State private var addTpm = false
+    @State private var tpmStorage = ""
+    @State private var scsiHw = "virtio-scsi-single"
+    @State private var qemuAgent = true
+
+    // 4. Disk
+    @State private var addDisk = true
+    @State private var diskBus = "scsi0"
+    @State private var diskStorage = ""
+    @State private var diskSizeText = "32"
+    @State private var diskCache = "none"
+    @State private var diskSsd = false
+    @State private var diskDiscard = true
+    @State private var diskIoThread = true
+    @State private var diskBackup = true
+
+    // 5. CPU
+    @State private var sockets = 1
+    @State private var cores = 2
+    @State private var cpuType = "x86-64-v2-AES"
+    @State private var numa = false
+
+    // 6. Memory
+    @State private var memoryText = "2048"
+    @State private var balloonEnabled = true
+    @State private var minMemoryText = "2048"
+
+    // 7. Network
+    @State private var networkEnabled = true
+    @State private var selectedBridge = "vmbr0"
+    @State private var vlanTag = ""
+    @State private var netModel = "virtio"
+    @State private var firewall = true
+    @State private var macAddress = ""
+    @State private var netQueues = 0
+
+    // Dynamic metadata
     @State private var availableIsos: [String] = []
     @State private var availableBridges: [String] = ["vmbr0"]
+    @State private var availablePools: [String] = []
     @State private var loadingMeta = false
     @State private var submitting = false
     @State private var errorMessage: String?
 
     private let osTypes: [(String, String)] = [
-        ("l26", "Linux 6.x / 5.x (l26)"),
-        ("win11", "Windows 11"),
-        ("win10", "Windows 10"),
+        ("l26", "Linux 6.x - 2.6 (l26)"),
+        ("win11", "Windows 11 / 2022 / 2025"),
+        ("win10", "Windows 10 / 2016 / 2019"),
+        ("win8", "Windows 8 / 2012"),
+        ("win7", "Windows 7 / 2008r2"),
+        ("solaris", "Solaris Kernel"),
         ("other", "其他系统 (other)")
     ]
 
-    private let memoryPresets: [Int] = [1024, 2048, 4096, 8192, 16384]
-    private let diskPresets: [Int] = [16, 32, 64, 128, 256]
+    private let vgaOptions: [(String, String)] = [
+        ("std", "默认 (Standard VGA)"),
+        ("virtio", "VirtIO-GPU (virtio)"),
+        ("qxl", "SPICE (qxl)"),
+        ("vmware", "VMware 兼容 (vmware)"),
+        ("serial0", "串口终端 (serial0)"),
+        ("none", "无显卡 (none)")
+    ]
+
+    private let scsiHwOptions: [(String, String)] = [
+        ("virtio-scsi-single", "VirtIO SCSI single（推荐）"),
+        ("virtio-scsi-pci", "VirtIO SCSI"),
+        ("lsi", "LSI 53C895A"),
+        ("megasas", "MegaRAID SAS 8708EM2")
+    ]
+
+    private let diskBusOptions: [(String, String)] = [
+        ("scsi0", "SCSI (scsi0 · 推荐)"),
+        ("virtio0", "VirtIO Block (virtio0)"),
+        ("sata0", "SATA (sata0)"),
+        ("ide0", "IDE (ide0)")
+    ]
+
+    private let cacheOptions: [(String, String)] = [
+        ("none", "默认 (无缓存)"),
+        ("writeback", "Write back"),
+        ("writethrough", "Write through"),
+        ("directsync", "Direct sync"),
+        ("unsafe", "Unsafe (仅测试)")
+    ]
+
+    private let cpuTypeOptions: [(String, String)] = [
+        ("x86-64-v2-AES", "x86-64-v2-AES（默认）"),
+        ("host", "host（直通宿主机 CPU）"),
+        ("x86-64-v3", "x86-64-v3"),
+        ("kvm64", "kvm64"),
+        ("qemu64", "qemu64")
+    ]
+
+    private let netModelOptions: [(String, String)] = [
+        ("virtio", "VirtIO (半虚拟化·推荐)"),
+        ("e1000", "Intel E1000"),
+        ("rtl8139", "Realtek RTL8139"),
+        ("vmxnet3", "VMware vmxnet3")
+    ]
+
+    private let memoryPresets: [Int] = [1024, 2048, 4096, 8192, 16384, 32768]
+    private let diskPresets: [Int] = [16, 32, 64, 128, 256, 512]
 
     private var onlineNodes: [PveNode] {
         (appState.snapshot?.nodes ?? []).filter(\.isOnline)
@@ -47,12 +144,13 @@ struct CreateVmView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("目标节点与标识") {
+                // 1. General
+                Section("1. 常规 (General)") {
                     if onlineNodes.isEmpty {
                         Text("暂无在线节点，请先刷新集群状态")
                             .foregroundStyle(.secondary)
                     } else {
-                        Picker("宿主机节点", selection: $selectedNode) {
+                        Picker("目标节点", selection: $selectedNode) {
                             ForEach(onlineNodes) { node in
                                 Text(node.node).tag(node.node)
                             }
@@ -68,110 +166,270 @@ struct CreateVmView: View {
                         TextField("100", text: $vmidText)
                             .keyboardType(.numberPad)
                             .multilineTextAlignment(.trailing)
-                            .frame(width: 100)
+                            .frame(width: 110)
                     }
 
                     TextField("虚拟机名称（如 ubuntu-2404）", text: $name)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+
+                    if !availablePools.isEmpty {
+                        Picker("资源池 (Pool)", selection: $selectedPool) {
+                            Text("不加入资源池").tag("")
+                            ForEach(availablePools, id: \.self) { pool in
+                                Text(pool).tag(pool)
+                            }
+                        }
+                    }
+
+                    TextField("标签 Tags（可选，分号分隔如 linux;prod）", text: $tags)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+
+                    TextField("备注说明（可选）", text: $descriptionText)
+
+                    Toggle("宿主机开机时自启动 (Start at boot)", isOn: $onBoot)
                 }
 
-                Section("操作系统与安装镜像") {
-                    Picker("系统类型", selection: $osType) {
+                // 2. OS
+                Section("2. 操作系统 (OS)") {
+                    Picker("安装介质", selection: $mediaMode) {
+                        Text("使用 ISO 镜像").tag("iso")
+                        Text("物理光驱").tag("cdrom")
+                        Text("不使用介质").tag("none")
+                    }
+                    .pickerStyle(.segmented)
+
+                    if mediaMode == "iso" {
+                        Picker("ISO 镜像", selection: $selectedIso) {
+                            Text("暂不选择 ISO").tag("")
+                            ForEach(availableIsos, id: \.self) { iso in
+                                Text(shortIsoName(iso)).tag(iso)
+                            }
+                        }
+                    }
+
+                    Picker("客户机系统类型", selection: $osType) {
                         ForEach(osTypes, id: \.0) { code, label in
                             Text(label).tag(code)
                         }
                     }
-
-                    Picker("ISO 镜像", selection: $selectedIso) {
-                        Text("暂不挂载 ISO").tag("")
-                        ForEach(availableIsos, id: \.self) { iso in
-                            Text(shortIsoName(iso)).tag(iso)
+                    .onChange(of: osType) { newOS in
+                        if newOS == "win11" {
+                            machine = "q35"
+                            bios = "ovmf"
+                            addEfiDisk = true
+                            preEnrolledKeys = true
+                            addTpm = true
                         }
                     }
 
                     if loadingMeta {
                         HStack(spacing: 8) {
                             ProgressView().controlSize(.small)
-                            Text("正在加载节点镜像与网桥…")
+                            Text("正在加载节点 ISO / 网桥 / 资源池…")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
                     }
                 }
 
-                Section("计算与内存") {
-                    Stepper("CPU 核心数：\(cores) 核", value: $cores, in: 1...32)
+                // 3. System
+                Section {
+                    Picker("显卡 (Display)", selection: $vga) {
+                        ForEach(vgaOptions, id: \.0) { code, label in
+                            Text(label).tag(code)
+                        }
+                    }
 
+                    Picker("机型 (Machine)", selection: $machine) {
+                        Text("默认 (i440fx)").tag("i440fx")
+                        Text("q35（PCIe / Win11 推荐）").tag("q35")
+                    }
+
+                    Picker("BIOS 固件", selection: $bios) {
+                        Text("SeaBIOS（默认）").tag("seabios")
+                        Text("OVMF (UEFI)").tag("ovmf")
+                    }
+
+                    if bios == "ovmf" {
+                        Toggle("添加 EFI 磁盘 (efidisk0)", isOn: $addEfiDisk)
+                        if addEfiDisk {
+                            storagePickerRow(title: "EFI 存储池", selection: $efiStorage)
+                            Toggle("预注册安全启动密钥 (Secure Boot)", isOn: $preEnrolledKeys)
+                        }
+                    }
+
+                    Toggle("添加 TPM 2.0 (tpmstate0)", isOn: $addTpm)
+                    if addTpm {
+                        storagePickerRow(title: "TPM 存储池", selection: $tpmStorage)
+                    }
+
+                    Picker("SCSI 控制器", selection: $scsiHw) {
+                        ForEach(scsiHwOptions, id: \.0) { code, label in
+                            Text(label).tag(code)
+                        }
+                    }
+
+                    Toggle("启用 QEMU Guest Agent", isOn: $qemuAgent)
+                } header: {
+                    Text("3. 系统 (System)")
+                } footer: {
+                    Text("选择 Windows 11 系统类型时会自动帮你启用 q35、OVMF (UEFI)、Secure Boot 与 TPM 2.0。")
+                }
+
+                // 4. Disks
+                Section("4. 磁盘 (Disks)") {
+                    Toggle("创建系统磁盘", isOn: $addDisk)
+                    if addDisk {
+                        Picker("总线 / 设备", selection: $diskBus) {
+                            ForEach(diskBusOptions, id: \.0) { code, label in
+                                Text(label).tag(code)
+                            }
+                        }
+
+                        storagePickerRow(title: "磁盘存储池", selection: $diskStorage)
+
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                Text("磁盘大小 (GiB)")
+                                Spacer()
+                                TextField("32", text: $diskSizeText)
+                                    .keyboardType(.numberPad)
+                                    .multilineTextAlignment(.trailing)
+                                    .frame(width: 80)
+                                Text("GB").foregroundStyle(.secondary)
+                            }
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 8) {
+                                    ForEach(diskPresets, id: \.self) { gb in
+                                        Button("\(gb)G") {
+                                            diskSizeText = "\(gb)"
+                                        }
+                                        .buttonStyle(.bordered)
+                                        .tint(diskSizeText == "\(gb)" ? .accentColor : .secondary)
+                                        .controlSize(.small)
+                                    }
+                                }
+                            }
+                        }
+                        .padding(.vertical, 2)
+
+                        Picker("缓存模式 (Cache)", selection: $diskCache) {
+                            ForEach(cacheOptions, id: \.0) { code, label in
+                                Text(label).tag(code)
+                            }
+                        }
+
+                        Toggle("丢弃 / TRIM (Discard)", isOn: $diskDiscard)
+                        if diskBus != "virtio0" {
+                            Toggle("SSD 仿真 (SSD emulation)", isOn: $diskSsd)
+                        }
+                        if diskBus == "scsi0" || diskBus == "virtio0" {
+                            Toggle("IO 线程 (IO thread)", isOn: $diskIoThread)
+                        }
+                        Toggle("包含在备份中 (Backup)", isOn: $diskBackup)
+                    }
+                }
+
+                // 5. CPU
+                Section("5. CPU") {
+                    Stepper("插槽数 (Sockets)：\(sockets)", value: $sockets, in: 1...4)
+                    Stepper("每插槽核心数 (Cores)：\(cores)", value: $cores, in: 1...64)
+                    LabeledContent("总 vCPU 数量", value: "\(sockets * cores) 核")
+
+                    Picker("CPU 类别", selection: $cpuType) {
+                        ForEach(cpuTypeOptions, id: \.0) { code, label in
+                            Text(label).tag(code)
+                        }
+                    }
+
+                    Toggle("启用 NUMA", isOn: $numa)
+                }
+
+                // 6. Memory
+                Section("6. 内存 (Memory)") {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
-                            Text("内存大小")
+                            Text("内存大小 (MiB)")
                             Spacer()
-                            Text("\(memoryMB) MB (\(String(format: "%.1f", Double(memoryMB) / 1024.0)) GB)")
-                                .font(.subheadline.monospacedDigit().weight(.semibold))
-                                .foregroundStyle(.secondary)
+                            TextField("2048", text: $memoryText)
+                                .keyboardType(.numberPad)
+                                .multilineTextAlignment(.trailing)
+                                .frame(width: 90)
+                            Text("MB").foregroundStyle(.secondary)
                         }
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 8) {
                                 ForEach(memoryPresets, id: \.self) { mb in
-                                    Button("\(mb / 1024) GB") {
-                                        memoryMB = mb
+                                    Button("\(mb / 1024)G") {
+                                        memoryText = "\(mb)"
+                                        minMemoryText = "\(mb)"
                                     }
                                     .buttonStyle(.bordered)
-                                    .tint(memoryMB == mb ? .accentColor : .secondary)
+                                    .tint(memoryText == "\(mb)" ? .accentColor : .secondary)
                                     .controlSize(.small)
                                 }
                             }
                         }
                     }
                     .padding(.vertical, 2)
-                }
 
-                Section("磁盘与网络") {
-                    if diskStoragesForNode.isEmpty {
-                        TextField("磁盘存储池（如 local-lvm）", text: $selectedStorage)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                    } else {
-                        Picker("系统盘存储池", selection: $selectedStorage) {
-                            ForEach(diskStoragesForNode) { st in
-                                Text("\(st.storage)（可用 \(Formatters.bytes(max(0, st.total - st.used)))）")
-                                    .tag(st.storage)
-                            }
-                        }
-                    }
-
-                    VStack(alignment: .leading, spacing: 8) {
+                    Toggle("启用 Ballooning 内存气球设备", isOn: $balloonEnabled)
+                    if balloonEnabled {
                         HStack {
-                            Text("系统盘容量")
+                            Text("最小内存 (MiB)")
                             Spacer()
-                            Text("\(diskSizeGB) GB")
-                                .font(.subheadline.monospacedDigit().weight(.semibold))
-                                .foregroundStyle(.secondary)
-                        }
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 8) {
-                                ForEach(diskPresets, id: \.self) { gb in
-                                    Button("\(gb) GB") {
-                                        diskSizeGB = gb
-                                    }
-                                    .buttonStyle(.bordered)
-                                    .tint(diskSizeGB == gb ? .accentColor : .secondary)
-                                    .controlSize(.small)
-                                }
-                            }
-                        }
-                    }
-                    .padding(.vertical, 2)
-
-                    Picker("网络网桥", selection: $selectedBridge) {
-                        ForEach(availableBridges, id: \.self) { br in
-                            Text(br).tag(br)
+                            TextField("2048", text: $minMemoryText)
+                                .keyboardType(.numberPad)
+                                .multilineTextAlignment(.trailing)
+                                .frame(width: 90)
+                            Text("MB").foregroundStyle(.secondary)
                         }
                     }
                 }
 
-                Section {
+                // 7. Network
+                Section("7. 网络 (Network)") {
+                    Toggle("启用网络设备 (net0)", isOn: $networkEnabled)
+                    if networkEnabled {
+                        Picker("网桥 (Bridge)", selection: $selectedBridge) {
+                            ForEach(availableBridges, id: \.self) { br in
+                                Text(br).tag(br)
+                            }
+                        }
+
+                        Picker("网卡模型", selection: $netModel) {
+                            ForEach(netModelOptions, id: \.0) { code, label in
+                                Text(label).tag(code)
+                            }
+                        }
+
+                        HStack {
+                            Text("VLAN 标签（可选）")
+                            Spacer()
+                            TextField("1~4094", text: $vlanTag)
+                                .keyboardType(.numberPad)
+                                .multilineTextAlignment(.trailing)
+                                .frame(width: 100)
+                        }
+
+                        TextField("自定义 MAC 地址（留空自动生成）", text: $macAddress)
+                            .textInputAutocapitalization(.characters)
+                            .autocorrectionDisabled()
+
+                        if netModel == "virtio" {
+                            Stepper("多队列 (Multiqueue)：\(netQueues == 0 ? "默认" : "\(netQueues)")", value: $netQueues, in: 0...16)
+                        }
+
+                        Toggle("启用防火墙 (Firewall)", isOn: $firewall)
+                    }
+                }
+
+                // 8. Confirm
+                Section("8. 确认与启动") {
+                    LabeledContent("规格摘要", value: "\(sockets * cores) vCPU · \(memoryText)MB · \(addDisk ? "\(diskSizeText)GB" : "无盘")")
+                    LabeledContent("固件与机型", value: "\(bios.uppercased()) / \(machine)\(addTpm ? " + TPM2" : "")")
                     Toggle("创建完成后自动开机", isOn: $startAfterCreate)
                 }
 
@@ -206,13 +464,32 @@ struct CreateVmView: View {
         }
     }
 
+    @ViewBuilder
+    private func storagePickerRow(title: String, selection: Binding<String>) -> some View {
+        if diskStoragesForNode.isEmpty {
+            TextField("\(title)（如 local-lvm）", text: selection)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+        } else {
+            Picker(title, selection: selection) {
+                ForEach(diskStoragesForNode) { st in
+                    Text("\(st.storage)（可用 \(Formatters.bytes(max(0, st.total - st.used)))）")
+                        .tag(st.storage)
+                }
+            }
+        }
+    }
+
     private func initializeDefaults() async {
         if selectedNode.isEmpty, let first = onlineNodes.first {
             selectedNode = first.node
         }
-        if let nextId = try? await appState.pveAPI.fetchNextVmid(), nextId >= 100 {
+        async let nextIdTask = try? appState.pveAPI.fetchNextVmid()
+        async let poolsTask = appState.pveAPI.fetchPools()
+        if let nextId = await nextIdTask, nextId >= 100 {
             vmidText = "\(nextId)"
         }
+        availablePools = await poolsTask
         await loadNodeResources()
     }
 
@@ -220,8 +497,14 @@ struct CreateVmView: View {
         guard !selectedNode.isEmpty else { return }
         loadingMeta = true
         if let firstDisk = diskStoragesForNode.first {
-            if !diskStoragesForNode.contains(where: { $0.storage == selectedStorage }) {
-                selectedStorage = firstDisk.storage
+            if !diskStoragesForNode.contains(where: { $0.storage == diskStorage }) {
+                diskStorage = firstDisk.storage
+            }
+            if efiStorage.isEmpty || !diskStoragesForNode.contains(where: { $0.storage == efiStorage }) {
+                efiStorage = firstDisk.storage
+            }
+            if tpmStorage.isEmpty || !diskStoragesForNode.contains(where: { $0.storage == tpmStorage }) {
+                tpmStorage = firstDisk.storage
             }
         }
         let storages = appState.snapshot?.storages ?? []
@@ -245,28 +528,66 @@ struct CreateVmView: View {
             errorMessage = "请输入虚拟机名称（仅限字母、数字与连字符）"
             return
         }
-        let storage = selectedStorage.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !storage.isEmpty else {
-            errorMessage = "请选择系统盘存储池"
+        let memMB = Int(memoryText.trimmingCharacters(in: .whitespaces)) ?? 2048
+        let minMemMB = Int(minMemoryText.trimmingCharacters(in: .whitespaces)) ?? memMB
+        let diskGB = Int(diskSizeText.trimmingCharacters(in: .whitespaces)) ?? 32
+        let storage = diskStorage.trimmingCharacters(in: .whitespacesAndNewlines)
+        if addDisk && storage.isEmpty {
+            errorMessage = "请选择系统盘存储池（或关闭「创建系统磁盘」）"
             return
         }
+
+        let cfg = PveAPIClient.CreateVmConfig(
+            node: selectedNode,
+            vmid: vmid,
+            name: trimmedName,
+            pool: selectedPool,
+            tags: tags.trimmingCharacters(in: .whitespacesAndNewlines),
+            description: descriptionText.trimmingCharacters(in: .whitespacesAndNewlines),
+            onBoot: onBoot,
+            startAfterCreate: startAfterCreate,
+            mediaMode: mediaMode,
+            isoVolid: selectedIso,
+            osType: osType,
+            vga: vga,
+            machine: machine,
+            bios: bios,
+            addEfiDisk: addEfiDisk,
+            efiStorage: efiStorage,
+            preEnrolledKeys: preEnrolledKeys,
+            addTpm: addTpm,
+            tpmStorage: tpmStorage,
+            scsiHw: scsiHw,
+            qemuAgent: qemuAgent,
+            addDisk: addDisk,
+            diskBus: diskBus,
+            diskStorage: storage,
+            diskSizeGB: diskGB,
+            diskCache: diskCache,
+            diskSsd: diskSsd,
+            diskDiscard: diskDiscard,
+            diskIoThread: diskIoThread,
+            diskBackup: diskBackup,
+            sockets: sockets,
+            cores: cores,
+            cpuType: cpuType,
+            numa: numa,
+            memoryMB: memMB,
+            balloonEnabled: balloonEnabled,
+            minMemoryMB: minMemMB,
+            networkEnabled: networkEnabled,
+            bridge: selectedBridge,
+            vlanTag: vlanTag,
+            netModel: netModel,
+            firewall: firewall,
+            macAddress: macAddress,
+            netQueues: netQueues
+        )
 
         submitting = true
         errorMessage = nil
         do {
-            let upid = try await appState.pveAPI.createQemuVm(
-                node: selectedNode,
-                vmid: vmid,
-                name: trimmedName,
-                cores: cores,
-                memoryMB: memoryMB,
-                osType: osType,
-                diskStorage: storage,
-                diskSizeGB: diskSizeGB,
-                isoVolid: selectedIso.isEmpty ? nil : selectedIso,
-                bridge: selectedBridge,
-                startAfterCreate: startAfterCreate
-            )
+            let upid = try await appState.pveAPI.createQemuVm(cfg)
             await appState.refreshCluster()
             let node = selectedNode
             dismiss()

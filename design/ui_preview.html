@@ -810,7 +810,7 @@
           <button class="act-pill primary" onclick="closeModal('createVmSheet')">创建</button>
         </div>
         <div class="card" style="padding:12px;">
-          <div style="font-size:11px;color:var(--text-secondary);margin-bottom:6px;">宿主机节点 & VMID</div>
+          <div style="font-size:11px;color:var(--text-secondary);margin-bottom:6px;">1. 常规：节点 / VMID / 名称 / 标签 / 自启</div>
           <div style="display:flex;gap:8px;margin-bottom:8px;">
             <input class="search-box" style="margin:0;flex:1;" value="pve-node1" />
             <input class="search-box" style="margin:0;width:90px;text-align:center;" value="109" />
@@ -818,16 +818,20 @@
           <input class="search-box" style="margin:0;" placeholder="虚拟机名称（如 ubuntu-2404）" value="ubuntu-2404" />
         </div>
         <div class="card" style="padding:12px;">
-          <div style="font-size:11px;color:var(--text-secondary);margin-bottom:6px;">系统镜像 (ISO) & 硬件配置</div>
+          <div style="font-size:11px;color:var(--text-secondary);margin-bottom:6px;">2-3. 系统：ISO / 显卡 / q35 / UEFI+SecureBoot / TPM 2.0 / Agent</div>
           <input class="search-box" style="margin:0 0 8px;" value="local:iso/ubuntu-24.04-live-server.iso" />
-          <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:8px;">
-            <span>CPU：<strong>4 核</strong></span>
-            <span>内存：<strong>4 GB</strong></span>
-            <span>磁盘：<strong>32 GB (nvme-zfs)</strong></span>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;font-size:11px;">
+            <span class="chip active">OVMF (UEFI)</span><span class="chip active">q35</span><span class="chip">TPM 2.0</span><span class="chip active">QEMU Agent</span>
           </div>
-          <div style="display:flex;gap:6px;">
-            <span class="chip">2 GB</span><span class="chip active">4 GB</span><span class="chip">8 GB</span><span class="chip">16 GB</span>
+        </div>
+        <div class="card" style="padding:12px;">
+          <div style="font-size:11px;color:var(--text-secondary);margin-bottom:6px;">4-6. 磁盘 / CPU / 内存（支持自定义输入）</div>
+          <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:6px;">
+            <span>CPU：<strong>1×4 (host)</strong></span>
+            <span>内存：<strong>4096 MB</strong></span>
+            <span>scsi0：<strong>32G (TRIM)</strong></span>
           </div>
+          <div style="font-size:11px;color:var(--text-secondary);">7. 网络：vmbr0 · VirtIO · 防火墙 ✓ · 可选 VLAN / MAC / 多队列</div>
         </div>
         <div class="card" style="padding:12px;display:flex;justify-content:space-between;align-items:center;">
           <span style="font-size:13px;font-weight:600;">创建完成后自动开机</span>

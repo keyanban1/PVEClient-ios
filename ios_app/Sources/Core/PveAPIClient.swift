@@ -150,41 +150,156 @@ final class PveAPIClient {
         return bridges.isEmpty ? ["vmbr0"] : bridges
     }
 
-    func createQemuVm(
-        node: String,
-        vmid: Int,
-        name: String,
-        cores: Int,
-        memoryMB: Int,
-        osType: String,
-        diskStorage: String,
-        diskSizeGB: Int,
-        isoVolid: String?,
-        bridge: String,
-        startAfterCreate: Bool
-    ) async throws -> String {
+    func fetchPools() async -> [String] {
+        guard let arr = try? await getArray("/pools") else { return [] }
+        return arr.compactMap { $0["poolid"] as? String }.filter { !$0.isEmpty }.sorted()
+    }
+
+    struct CreateVmConfig {
+        var node: String
+        var vmid: Int
+        var name: String
+        var pool: String = ""
+        var tags: String = ""
+        var description: String = ""
+        var onBoot: Bool = false
+        var startAfterCreate: Bool = false
+
+        // OS
+        var mediaMode: String = "iso" // iso | cdrom | none
+        var isoVolid: String = ""
+        var osType: String = "l26"
+
+        // System
+        var vga: String = "std"
+        var machine: String = "i440fx" // i440fx | q35
+        var bios: String = "seabios"   // seabios | ovmf
+        var addEfiDisk: Bool = true
+        var efiStorage: String = ""
+        var preEnrolledKeys: Bool = true
+        var addTpm: Bool = false
+        var tpmStorage: String = ""
+        var scsiHw: String = "virtio-scsi-single"
+        var qemuAgent: Bool = true
+
+        // Disk
+        var addDisk: Bool = true
+        var diskBus: String = "scsi0"  // scsi0 | virtio0 | sata0 | ide0
+        var diskStorage: String = ""
+        var diskSizeGB: Int = 32
+        var diskCache: String = "none" // none | writeback | writethrough | directsync | unsafe
+        var diskSsd: Bool = false
+        var diskDiscard: Bool = true
+        var diskIoThread: Bool = true
+        var diskBackup: Bool = true
+
+        // CPU
+        var sockets: Int = 1
+        var cores: Int = 2
+        var cpuType: String = "x86-64-v2-AES"
+        var numa: Bool = false
+
+        // Memory
+        var memoryMB: Int = 2048
+        var balloonEnabled: Bool = true
+        var minMemoryMB: Int = 2048
+
+        // Network
+        var networkEnabled: Bool = true
+        var bridge: String = "vmbr0"
+        var vlanTag: String = ""
+        var netModel: String = "virtio" // virtio | e1000 | rtl8139 | vmxnet3
+        var firewall: Bool = true
+        var macAddress: String = ""
+        var netQueues: Int = 0
+    }
+
+    func createQemuVm(_ cfg: CreateVmConfig) async throws -> String {
         var form: [String: String] = [
-            "vmid": "\(vmid)",
-            "name": name,
-            "cores": "\(max(1, cores))",
-            "sockets": "1",
-            "memory": "\(max(256, memoryMB))",
-            "ostype": osType,
-            "scsihw": "virtio-scsi-single",
-            "scsi0": "\(diskStorage):\(max(4, diskSizeGB))",
-            "net0": "virtio,bridge=\(bridge)",
-            "onboot": "0"
+            "vmid": "\(cfg.vmid)",
+            "name": cfg.name,
+            "ostype": cfg.osType,
+            "sockets": "\(max(1, cfg.sockets))",
+            "cores": "\(max(1, cfg.cores))",
+            "cpu": cfg.cpuType,
+            "memory": "\(max(256, cfg.memoryMB))",
+            "scsihw": cfg.scsiHw,
+            "bios": cfg.bios,
+            "onboot": cfg.onBoot ? "1" : "0"
         ]
-        if let isoVolid, !isoVolid.isEmpty {
-            form["ide2"] = "\(isoVolid),media=cdrom"
-        } else {
+
+        if !cfg.pool.isEmpty { form["pool"] = cfg.pool }
+        if !cfg.tags.isEmpty { form["tags"] = cfg.tags }
+        if !cfg.description.isEmpty { form["description"] = cfg.description }
+        if cfg.vga != "std" { form["vga"] = cfg.vga }
+        if cfg.machine == "q35" { form["machine"] = "q35" }
+        if cfg.qemuAgent { form["agent"] = "enabled=1" }
+        if cfg.numa { form["numa"] = "1" }
+        if cfg.startAfterCreate { form["start"] = "1" }
+
+        // Ballooning
+        if !cfg.balloonEnabled {
+            form["balloon"] = "0"
+        } else if cfg.minMemoryMB > 0 && cfg.minMemoryMB < cfg.memoryMB {
+            form["balloon"] = "\(cfg.minMemoryMB)"
+        }
+
+        // OS Media
+        switch cfg.mediaMode {
+        case "iso" where !cfg.isoVolid.isEmpty:
+            form["ide2"] = "\(cfg.isoVolid),media=cdrom"
+        case "cdrom":
+            form["ide2"] = "cdrom,media=cdrom"
+        default:
             form["ide2"] = "none,media=cdrom"
         }
-        if startAfterCreate {
-            form["start"] = "1"
+
+        // UEFI EFI Disk
+        if cfg.bios == "ovmf" && cfg.addEfiDisk {
+            let st = cfg.efiStorage.isEmpty ? cfg.diskStorage : cfg.efiStorage
+            if !st.isEmpty {
+                form["efidisk0"] = "\(st):1,efitype=4m,pre-enrolled-keys=\(cfg.preEnrolledKeys ? 1 : 0)"
+            }
         }
-        AppLogger.shared.info("pve", "Creating QEMU VM \(vmid) (\(name)) on \(node) cpu=\(cores) mem=\(memoryMB)MB disk=\(diskStorage):\(diskSizeGB)G")
-        let raw = try await postFormRaw("/nodes/\(node)/qemu", form: form)
+
+        // TPM 2.0
+        if cfg.addTpm {
+            let st = cfg.tpmStorage.isEmpty ? cfg.diskStorage : cfg.tpmStorage
+            if !st.isEmpty {
+                form["tpmstate0"] = "\(st):1,version=v2.0"
+            }
+        }
+
+        // Primary Disk
+        if cfg.addDisk && !cfg.diskStorage.isEmpty {
+            var parts = ["\(cfg.diskStorage):\(max(1, cfg.diskSizeGB))"]
+            if cfg.diskCache != "none" { parts.append("cache=\(cfg.diskCache)") }
+            if cfg.diskSsd && cfg.diskBus != "virtio0" { parts.append("ssd=1") }
+            if cfg.diskDiscard { parts.append("discard=on") }
+            if cfg.diskIoThread && (cfg.diskBus == "scsi0" || cfg.diskBus == "virtio0") {
+                parts.append("iothread=1")
+            }
+            if !cfg.diskBackup { parts.append("backup=0") }
+            form[cfg.diskBus] = parts.joined(separator: ",")
+        }
+
+        // Network
+        if cfg.networkEnabled && !cfg.bridge.isEmpty {
+            let mac = cfg.macAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+            var netParts = [mac.isEmpty ? cfg.netModel : "\(cfg.netModel)=\(mac)"]
+            netParts.append("bridge=\(cfg.bridge)")
+            if let vlan = Int(cfg.vlanTag.trimmingCharacters(in: .whitespaces)), vlan >= 1 && vlan <= 4094 {
+                netParts.append("tag=\(vlan)")
+            }
+            if cfg.firewall { netParts.append("firewall=1") }
+            if cfg.netQueues > 0 && cfg.netModel == "virtio" {
+                netParts.append("queues=\(cfg.netQueues)")
+            }
+            form["net0"] = netParts.joined(separator: ",")
+        }
+
+        AppLogger.shared.info("pve", "Creating QEMU VM \(cfg.vmid) (\(cfg.name)) on \(cfg.node) bios=\(cfg.bios) machine=\(cfg.machine) cpu=\(cfg.sockets)x\(cfg.cores) mem=\(cfg.memoryMB)MB")
+        let raw = try await postFormRaw("/nodes/\(cfg.node)/qemu", form: form)
         return raw as? String ?? ""
     }
 
@@ -313,6 +428,12 @@ final class PveAPIClient {
         try await perform(method: "POST", path: path, form: form)
     }
 
+    private static let formAllowed: CharacterSet = {
+        var cs = CharacterSet.alphanumerics
+        cs.insert(charactersIn: "-._~")
+        return cs
+    }()
+
     private func perform(method: String, path: String, form: [String: String]?) async throws -> Any? {
         guard bridge.isStarted,
               let url = URL(string: "\(bridge.baseURLString)/_bridge/pve/api2/json\(path)") else {
@@ -325,8 +446,8 @@ final class PveAPIClient {
         if let form, !form.isEmpty {
             req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
             let encoded = form.map { k, v in
-                let ek = k.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? k
-                let ev = v.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? v
+                let ek = k.addingPercentEncoding(withAllowedCharacters: Self.formAllowed) ?? k
+                let ev = v.addingPercentEncoding(withAllowedCharacters: Self.formAllowed) ?? v
                 return "\(ek)=\(ev)"
             }.joined(separator: "&")
             req.httpBody = encoded.data(using: .utf8)
@@ -337,9 +458,12 @@ final class PveAPIClient {
         let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
 
         guard (200..<300).contains(status) else {
-            let detail = (obj?["error"] as? String)
+            var detail = (obj?["error"] as? String)
                 ?? (obj?["message"] as? String)
                 ?? HTTPURLResponse.localizedString(forStatusCode: status)
+            if status == 403 && detail.localizedCaseInsensitiveContains("Permission check failed") {
+                detail += "（提示：若使用 API Token，请在 PVE 后台取消勾选该 Token 的「Privilege Separation 权限分离」或为其授予 Administrator 角色）"
+            }
             AppLogger.shared.error("pve", "\(method) \(path) -> HTTP \(status): \(detail)")
             throw PveAPIError(statusCode: status, message: detail)
         }

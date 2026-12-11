@@ -9,8 +9,8 @@ NOVNC_VERSION="${NOVNC_VERSION:-1.5.0}"
 XTERM_VERSION="${XTERM_VERSION:-5.5.0}"
 XTERM_FIT_VERSION="${XTERM_FIT_VERSION:-0.10.0}"
 
-# 1. Fetch official noVNC core ES modules
-if [ ! -f "$NOVNC_VENDOR/core/rfb.js" ]; then
+# 1. Fetch official noVNC core AND vendor (pako zlib modules required by core/inflator.js)
+if [ ! -f "$NOVNC_VENDOR/core/rfb.js" ] || [ ! -f "$NOVNC_VENDOR/vendor/pako/lib/zlib/inflate.js" ]; then
   echo "Downloading official noVNC v${NOVNC_VERSION}..."
   TMP_DIR="$(mktemp -d)"
   trap 'rm -rf "$TMP_DIR"' EXIT
@@ -19,12 +19,13 @@ if [ ! -f "$NOVNC_VENDOR/core/rfb.js" ]; then
     -o "$TMP_DIR/novnc.tar.gz"
   tar -xzf "$TMP_DIR/novnc.tar.gz" -C "$TMP_DIR"
   mkdir -p "$NOVNC_VENDOR"
-  rm -rf "$NOVNC_VENDOR/core"
+  rm -rf "$NOVNC_VENDOR/core" "$NOVNC_VENDOR/vendor"
   cp -R "$TMP_DIR/noVNC-${NOVNC_VERSION}/core" "$NOVNC_VENDOR/core"
+  cp -R "$TMP_DIR/noVNC-${NOVNC_VERSION}/vendor" "$NOVNC_VENDOR/vendor"
   cp "$TMP_DIR/noVNC-${NOVNC_VERSION}/LICENSE.txt" "$NOVNC_VENDOR/LICENSE.txt"
-  echo "Bundled noVNC v${NOVNC_VERSION}"
+  echo "Bundled noVNC v${NOVNC_VERSION} (core + vendor/pako)"
 else
-  echo "noVNC core assets already present"
+  echo "noVNC core + vendor assets already present"
 fi
 
 # 2. Fetch official xterm.js & addon-fit UMD bundles

@@ -8,6 +8,7 @@ Thumbs.db
 go_core/build/
 go_core/dist/
 go_core/internal/webassets/static/novnc/vendor/core/
+go_core/internal/webassets/static/novnc/vendor/vendor/
 go_core/internal/webassets/static/novnc/vendor/LICENSE.txt
 go_core/internal/webassets/static/xterm/vendor/xterm.js
 go_core/internal/webassets/static/xterm/vendor/xterm.css
