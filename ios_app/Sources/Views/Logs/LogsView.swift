@@ -1,94 +1,194 @@
 import SwiftUI
 import UIKit
 
-struct SettingsAndLogsHubView: View {
+struct SettingsHubView: View {
     @EnvironmentObject var appState: AppState
+    @AppStorage("app_appearance") private var appearanceRaw: String = AppAppearance.system.rawValue
+
     @State private var showAddServer = false
     @State private var editingServer: ServerProfile?
     @State private var totalLogBytes: Int64 = 0
+    @State private var totalLogCount: Int = 0
 
     var body: some View {
         NavigationStack {
-            List {
-                Section("Proxmox 服务器") {
-                    if appState.servers.isEmpty {
-                        Button {
-                            showAddServer = true
-                        } label: {
-                            Label("添加第一个 PVE 服务器", systemImage: "plus.circle.fill")
+            ScrollView {
+                LazyVStack(spacing: 14) {
+                    // Tailscale Entry Card
+                    NavigationLink {
+                        TailscaleView()
+                    } label: {
+                        HStack(spacing: 14) {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                                    .fill((appState.tsStatus.isRunning ? Color.green : Color.purple).opacity(0.16))
+                                    .frame(width: 44, height: 44)
+                                Image(systemName: "network.badge.shield.half.filled")
+                                    .font(.title3)
+                                    .foregroundStyle(appState.tsStatus.isRunning ? .green : .purple)
+                            }
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 6) {
+                                    Text("Tailscale 内置节点")
+                                        .font(.headline)
+                                        .foregroundStyle(.primary)
+                                    Text(appState.tsStatus.isRunning ? "已连接" : appState.tsStatus.backendState)
+                                        .font(.caption2.bold())
+                                        .foregroundStyle(appState.tsStatus.isRunning ? .green : .secondary)
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 2)
+                                        .background((appState.tsStatus.isRunning ? Color.green : Color.secondary).opacity(0.15), in: Capsule())
+                                }
+                                Text(
+                                    appState.tsStatus.isRunning
+                                    ? (appState.tsStatus.selfIps.first ?? appState.tsStatus.selfHostname)
+                                    : "配置 Auth Key / 网页登录 / Headscale / 设备列表"
+                                )
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
                         }
-                    } else {
-                        ForEach(appState.servers) { srv in
-                            let isActive = srv.id == appState.activeServer?.id
-                            HStack {
-                                Button {
-                                    Task { await appState.selectServer(id: srv.id) }
-                                } label: {
-                                    HStack(spacing: 10) {
-                                        Image(systemName: isActive ? "checkmark.circle.fill" : "server.rack")
-                                            .foregroundStyle(isActive ? Color.accentColor : Color.secondary)
-                                        VStack(alignment: .leading, spacing: 3) {
-                                            Text(srv.name)
-                                                .font(.body.weight(isActive ? .semibold : .regular))
-                                                .foregroundStyle(.primary)
-                                            Text(endpointSummary(srv))
-                                                .font(.caption)
-                                                .foregroundStyle(.secondary)
+                        .pveCard()
+                    }
+                    .buttonStyle(.plain)
+
+                    // Servers Card
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Text("Proxmox 服务器")
+                                .font(.subheadline.weight(.bold))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Button {
+                                showAddServer = true
+                            } label: {
+                                Label("添加", systemImage: "plus")
+                                    .font(.caption.weight(.bold))
+                            }
+                        }
+
+                        if appState.servers.isEmpty {
+                            Button {
+                                showAddServer = true
+                            } label: {
+                                Label("添加第一个 Proxmox 服务器", systemImage: "plus.circle.fill")
+                                    .font(.subheadline.weight(.semibold))
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 8)
+                            }
+                            .buttonStyle(.borderedProminent)
+                        } else {
+                            ForEach(Array(appState.servers.enumerated()), id: \.element.id) { idx, srv in
+                                let isActive = srv.id == appState.activeServer?.id
+                                if idx > 0 { Divider() }
+                                HStack(spacing: 10) {
+                                    Button {
+                                        Task { await appState.selectServer(id: srv.id) }
+                                    } label: {
+                                        HStack(spacing: 10) {
+                                            Image(systemName: isActive ? "checkmark.circle.fill" : "server.rack")
+                                                .foregroundStyle(isActive ? Color.accentColor : Color.secondary)
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                Text(srv.name)
+                                                    .font(.subheadline.weight(isActive ? .bold : .medium))
+                                                    .foregroundStyle(.primary)
+                                                Text(endpointSummary(srv))
+                                                    .font(.caption2)
+                                                    .foregroundStyle(.secondary)
+                                            }
                                         }
                                     }
-                                }
-                                Spacer()
-                                Button {
-                                    editingServer = srv
-                                } label: {
-                                    Image(systemName: "pencil.circle")
-                                        .foregroundStyle(.secondary)
-                                }
-                                .buttonStyle(.borderless)
-                            }
-                            .swipeActions(edge: .trailing) {
-                                Button(role: .destructive) {
-                                    appState.deleteServer(id: srv.id)
-                                } label: {
-                                    Label("删除", systemImage: "trash")
-                                }
-                            }
-                        }
+                                    Spacer()
+                                    Button("编辑") {
+                                        editingServer = srv
+                                    }
+                                    .font(.caption.weight(.semibold))
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(AppTheme.cardElevated, in: Capsule())
 
-                        Button {
-                            showAddServer = true
-                        } label: {
-                            Label("添加新服务器", systemImage: "plus")
+                                    Button(role: .destructive) {
+                                        appState.deleteServer(id: srv.id)
+                                    } label: {
+                                        Image(systemName: "trash")
+                                            .font(.caption)
+                                    }
+                                    .padding(.leading, 4)
+                                }
+                                .padding(.vertical, 2)
+                            }
                         }
                     }
-                }
+                    .pveCard()
 
-                Section {
+                    // Diagnostic Log Center Card
                     NavigationLink {
                         LogsCenterView()
                     } label: {
-                        HStack {
-                            Label("诊断日志收集与清理", systemImage: "doc.text.magnifyingglass")
+                        HStack(spacing: 14) {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                                    .fill(Color.orange.opacity(0.16))
+                                    .frame(width: 44, height: 44)
+                                Image(systemName: "doc.text.magnifyingglass")
+                                    .font(.title3)
+                                    .foregroundStyle(.orange)
+                            }
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("诊断日志收集与清理")
+                                    .font(.headline)
+                                    .foregroundStyle(.primary)
+                                Text("已收集 \(totalLogCount) 条 · 占用 \(Formatters.bytes(totalLogBytes)) · 一键分享/清空")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
                             Spacer()
-                            Text(Formatters.bytes(totalLogBytes))
-                                .font(.caption.monospacedDigit())
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
                                 .foregroundStyle(.secondary)
                         }
+                        .pveCard()
                     }
-                } header: {
-                    Text("调试与真机日志")
-                } footer: {
-                    Text("自动汇总 iOS 端与 Go 内核（tsnet / 路由探测 / 代理 / WebSocket）日志并脱敏密钥，支持一键导出分享文件或清理释放空间。")
-                }
+                    .buttonStyle(.plain)
 
-                Section("关于") {
-                    LabeledContent("版本", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0")
-                    LabeledContent("内核架构", value: "SwiftUI + Go tsnet (XCFramework)")
-                    LabeledContent("本地代理端口", value: appState.bridgeReady ? "127.0.0.1:\(appState.bridge.port)" : "未启动")
+                    // Appearance Card
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("界面外观")
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(.secondary)
+                        Picker("外观", selection: $appearanceRaw) {
+                            ForEach(AppAppearance.allCases) { mode in
+                                Text(mode.label).tag(mode.rawValue)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                    }
+                    .pveCard()
+
+                    // About Card
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("系统信息")
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(.secondary)
+                        infoRow("版本", Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0")
+                        Divider()
+                        infoRow("内核架构", "SwiftUI + Go tsnet (XCFramework)")
+                        Divider()
+                        infoRow("本地代理", appState.bridgeReady ? "127.0.0.1:\(appState.bridge.port)" : "未启动")
+                    }
+                    .pveCard()
                 }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 24)
             }
-            .listStyle(.insetGrouped)
-            .navigationTitle("设置与日志")
+            .background(AppTheme.canvas.ignoresSafeArea())
+            .navigationTitle("设置")
             .sheet(isPresented: $showAddServer) {
                 ServerEditView(existing: nil)
                     .environmentObject(appState)
@@ -98,6 +198,14 @@ struct SettingsAndLogsHubView: View {
                     .environmentObject(appState)
             }
             .task { await refreshLogFootprint() }
+        }
+    }
+
+    private func infoRow(_ label: String, _ value: String) -> some View {
+        HStack {
+            Text(label).font(.subheadline).foregroundStyle(.secondary)
+            Spacer()
+            Text(value).font(.subheadline.monospacedDigit())
         }
     }
 
@@ -111,9 +219,11 @@ struct SettingsAndLogsHubView: View {
     }
 
     private func refreshLogFootprint() async {
+        let swiftEntries = AppLogger.shared.swiftEntries()
         let swiftBytes = AppLogger.shared.swiftFileBytes()
-        let goBytes = (try? await appState.bridge.fetchGoLogs(limit: 1))?.fileBytes ?? 0
-        totalLogBytes = swiftBytes + goBytes
+        let goSnap = try? await appState.bridge.fetchGoLogs(limit: 1)
+        totalLogBytes = swiftBytes + (goSnap?.fileBytes ?? 0)
+        totalLogCount = swiftEntries.count + (goSnap?.total ?? 0)
     }
 }
 
@@ -124,8 +234,8 @@ struct LogsCenterView: View {
 
     @State private var goSnapshot: GoLogSnapshot?
     @State private var entries: [UnifiedLogEntry] = []
-    @State private var sourceFilter = "ALL"  // ALL | Go | iOS
-    @State private var levelFilter = "ALL"   // ALL | WARN+ | ERROR
+    @State private var sourceFilter = "ALL"
+    @State private var levelFilter = "ALL"
     @State private var searchText = ""
     @State private var exportURL: URL?
     @State private var showClearConfirm = false
@@ -152,101 +262,127 @@ struct LogsCenterView: View {
     }
 
     var body: some View {
-        List {
-            Section {
-                HStack {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("已收集 \(entries.count) 条日志")
-                            .font(.headline)
-                        Text("磁盘占用：\(Formatters.bytes(totalDiskBytes))（已自动脱敏密钥与密码）")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                }
-                .padding(.vertical, 2)
-
-                HStack(spacing: 10) {
-                    if let url = exportURL {
-                        ShareLink(item: url) {
-                            Label("分享日志文件", systemImage: "square.and.arrow.up")
-                                .frame(maxWidth: .infinity)
+        ScrollView {
+            LazyVStack(spacing: 12) {
+                // Header & Action Card
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("已收集 \(entries.count) 条日志")
+                                .font(.headline)
+                            Text("磁盘占用 \(Formatters.bytes(totalDiskBytes)) · 自动脱敏 Token/密码")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
                         }
-                        .buttonStyle(.borderedProminent)
-                    } else {
-                        Button {
-                            prepareExport()
-                        } label: {
-                            Label("生成分享文件", systemImage: "square.and.arrow.up")
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.borderedProminent)
+                        Spacer()
                     }
 
-                    Button {
-                        copyAllLogs()
-                    } label: {
-                        Label("复制", systemImage: "doc.on.doc")
-                    }
-                    .buttonStyle(.bordered)
-
-                    Button(role: .destructive) {
-                        showClearConfirm = true
-                    } label: {
-                        Label("清理", systemImage: "trash")
-                    }
-                    .buttonStyle(.bordered)
-                }
-                .padding(.vertical, 4)
-
-                Picker("来源", selection: $sourceFilter) {
-                    Text("全部来源").tag("ALL")
-                    Text("Go 内核").tag("Go")
-                    Text("iOS 端").tag("iOS")
-                }
-                .pickerStyle(.segmented)
-
-                Picker("级别", selection: $levelFilter) {
-                    Text("全部级别").tag("ALL")
-                    Text("警告+错误").tag("WARN+")
-                    Text("仅错误").tag("ERROR")
-                }
-                .pickerStyle(.segmented)
-            }
-
-            Section("日志明细（最新在前，显示 \(filteredEntries.count) 条）") {
-                if filteredEntries.isEmpty {
-                    Text("暂无匹配的日志记录")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                } else {
-                    ForEach(filteredEntries) { item in
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack(spacing: 6) {
-                                Text(item.level.rawValue)
-                                    .font(.caption2.bold())
-                                    .foregroundStyle(colorFor(item.level))
-                                    .padding(.horizontal, 5)
-                                    .padding(.vertical, 1)
-                                    .background(colorFor(item.level).opacity(0.14), in: Capsule())
-                                Text("\(item.source)/\(item.category)")
-                                    .font(.caption2.monospaced())
-                                    .foregroundStyle(.secondary)
-                                Spacer()
-                                Text(shortTime(item.timestamp))
-                                    .font(.caption2.monospacedDigit())
-                                    .foregroundStyle(.secondary)
+                    HStack(spacing: 8) {
+                        if let url = exportURL {
+                            ShareLink(item: url) {
+                                Label("分享 .log 文件", systemImage: "square.and.arrow.up")
+                                    .font(.subheadline.weight(.semibold))
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 4)
                             }
-                            Text(item.message)
-                                .font(.system(.caption, design: .monospaced))
-                                .textSelection(.enabled)
+                            .buttonStyle(.borderedProminent)
+                        } else {
+                            Button {
+                                prepareExport()
+                            } label: {
+                                Label("生成分享文件", systemImage: "square.and.arrow.up")
+                                    .font(.subheadline.weight(.semibold))
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 4)
+                            }
+                            .buttonStyle(.borderedProminent)
                         }
-                        .padding(.vertical, 2)
+
+                        Button {
+                            copyAllLogs()
+                        } label: {
+                            Label("复制", systemImage: "doc.on.doc")
+                                .font(.subheadline.weight(.semibold))
+                                .padding(.vertical, 4)
+                        }
+                        .buttonStyle(.bordered)
+
+                        Button(role: .destructive) {
+                            showClearConfirm = true
+                        } label: {
+                            Image(systemName: "trash")
+                                .padding(.vertical, 4)
+                        }
+                        .buttonStyle(.bordered)
+                    }
+
+                    Picker("来源", selection: $sourceFilter) {
+                        Text("全部来源").tag("ALL")
+                        Text("Go 内核").tag("Go")
+                        Text("iOS 端").tag("iOS")
+                    }
+                    .pickerStyle(.segmented)
+
+                    Picker("级别", selection: $levelFilter) {
+                        Text("全部级别").tag("ALL")
+                        Text("警告+错误").tag("WARN+")
+                        Text("仅错误").tag("ERROR")
+                    }
+                    .pickerStyle(.segmented)
+                }
+                .pveCard()
+
+                // Dark Monospace Log Console
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("日志明细（最新在前 · 显示 \(filteredEntries.count) 条）")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.secondary)
+
+                    if filteredEntries.isEmpty {
+                        Text("暂无匹配的日志记录")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, minHeight: 120)
+                            .pveCard()
+                    } else {
+                        LazyVStack(alignment: .leading, spacing: 10) {
+                            ForEach(filteredEntries) { item in
+                                VStack(alignment: .leading, spacing: 4) {
+                                    HStack(spacing: 6) {
+                                        Text(item.level.rawValue)
+                                            .font(.caption2.bold())
+                                            .foregroundStyle(colorFor(item.level))
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .background(colorFor(item.level).opacity(0.18), in: RoundedRectangle(cornerRadius: 5))
+                                        Text("\(item.source)/\(item.category)")
+                                            .font(.caption2.monospaced())
+                                            .foregroundStyle(Color.white.opacity(0.65))
+                                        Spacer()
+                                        Text(shortTime(item.timestamp))
+                                            .font(.caption2.monospacedDigit())
+                                            .foregroundStyle(Color.white.opacity(0.5))
+                                    }
+                                    Text(item.message)
+                                        .font(.system(.caption, design: .monospaced))
+                                        .foregroundStyle(Color(red: 0.90, green: 0.93, blue: 0.96))
+                                        .textSelection(.enabled)
+                                }
+                                Divider().overlay(Color.white.opacity(0.08))
+                            }
+                        }
+                        .padding(14)
+                        .background(Color(red: 0.055, green: 0.067, blue: 0.090), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                .stroke(Color.white.opacity(0.08), lineWidth: 1)
+                        )
                     }
                 }
             }
+            .padding(16)
         }
-        .listStyle(.insetGrouped)
+        .background(AppTheme.canvas.ignoresSafeArea())
         .searchable(text: $searchText, prompt: "搜索日志关键词或模块名")
         .navigationTitle("诊断日志中心")
         .navigationBarTitleDisplayMode(.inline)
@@ -322,7 +458,7 @@ struct LogsCenterView: View {
         case .error: return .red
         case .warn: return .orange
         case .info: return .blue
-        case .debug: return .secondary
+        case .debug: return .gray
         }
     }
 

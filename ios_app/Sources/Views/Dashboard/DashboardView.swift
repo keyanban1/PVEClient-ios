@@ -15,53 +15,18 @@ struct DashboardView: View {
 
     var body: some View {
         NavigationStack {
-            Group {
+            ZStack {
+                AppTheme.canvas.ignoresSafeArea()
+
                 if !appState.bridgeReady {
-                    VStack(spacing: 14) {
-                        if let err = appState.bridgeError {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .font(.largeTitle)
-                                .foregroundStyle(.orange)
-                            Text("内置网络内核启动失败")
-                                .font(.headline)
-                            Text(err)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .multilineTextAlignment(.center)
-                            Button("重试启动") {
-                                Task { await appState.bootstrap() }
-                            }
-                            .buttonStyle(.borderedProminent)
-                        } else {
-                            ProgressView("正在启动内置 Go 网络核心…")
-                        }
-                    }
-                    .padding()
+                    bridgeBootView
                 } else if appState.activeServer == nil {
-                    VStack(spacing: 16) {
-                        Image(systemName: "server.rack")
-                            .font(.system(size: 52))
-                            .foregroundStyle(.secondary)
-                        Text("欢迎使用 PVEClient")
-                            .font(.title3.bold())
-                        Text("添加 Proxmox VE 服务器，支持内网直连、内置 Tailscale (tsnet) 与公网远程自动无缝切换。")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                            .padding(.horizontal, 24)
-                        Button {
-                            showAddServer = true
-                        } label: {
-                            Label("添加 Proxmox 服务器", systemImage: "plus")
-                        }
-                        .buttonStyle(.borderedProminent)
-                    }
-                    .padding()
+                    emptyWelcomeView
                 } else {
-                    clusterContent
+                    clusterScrollContent
                 }
             }
-            .navigationTitle(appState.activeServer?.name ?? "PVE 总览")
+            .navigationTitle(appState.activeServer?.name ?? "PVEClient")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     HStack(spacing: 8) {
@@ -73,6 +38,7 @@ struct DashboardView: View {
                                 ProgressView()
                             } else {
                                 Image(systemName: "arrow.clockwise")
+                                    .font(.subheadline.weight(.semibold))
                             }
                         }
                     }
@@ -100,153 +66,280 @@ struct DashboardView: View {
         }
     }
 
-    private var clusterContent: some View {
-        List {
-            if let err = appState.sessionError {
-                Section {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Label("连接异常", systemImage: "exclamationmark.circle.fill")
-                            .font(.subheadline.bold())
-                            .foregroundStyle(.red)
-                        Text(err)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        HStack {
-                            Button("重新探测并连接") {
-                                Task { await appState.connectActiveServer(forceProbe: true) }
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
-
-                            Button("查看诊断日志") {
-                                selectedTab = 4
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                        }
-                    }
-                    .padding(.vertical, 4)
+    private var bridgeBootView: some View {
+        VStack(spacing: 14) {
+            if let err = appState.bridgeError {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.largeTitle)
+                    .foregroundStyle(.orange)
+                Text("内置网络内核启动失败")
+                    .font(.headline)
+                Text(err)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                Button("重试启动") {
+                    Task { await appState.bootstrap() }
                 }
-            }
-
-            if let snap = appState.snapshot {
-                Section("集群概览") {
-                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
-                        kpiTile(
-                            title: "虚拟机 (QEMU)",
-                            value: "\(snap.runningVms) / \(snap.totalVms)",
-                            subtitle: "运行中 / 总计",
-                            icon: "desktopcomputer",
-                            color: .blue
-                        )
-                        kpiTile(
-                            title: "容器 (LXC)",
-                            value: "\(snap.runningContainers) / \(snap.totalContainers)",
-                            subtitle: "运行中 / 总计",
-                            icon: "shippingbox.fill",
-                            color: .teal
-                        )
-                        kpiTile(
-                            title: "集群 CPU",
-                            value: Formatters.percent(snap.avgCpuUsage),
-                            subtitle: "共 \(snap.totalCpus) 核",
-                            icon: "cpu",
-                            color: .orange
-                        )
-                        kpiTile(
-                            title: "集群内存",
-                            value: Formatters.bytes(snap.usedMem),
-                            subtitle: "总计 \(Formatters.bytes(snap.totalMem))",
-                            icon: "memorychip",
-                            color: .purple
-                        )
-                    }
-                    .padding(.vertical, 4)
-                    .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
-                }
-
-                Section("集群节点 (\(snap.nodes.count))") {
-                    ForEach(snap.nodes) { node in
-                        NavigationLink {
-                            NodeDetailView(node: node)
-                        } label: {
-                            VStack(alignment: .leading, spacing: 10) {
-                                HStack {
-                                    Circle()
-                                        .fill(node.isOnline ? Color.green : Color.red)
-                                        .frame(width: 9, height: 9)
-                                    Text(node.node)
-                                        .font(.headline)
-                                    Spacer()
-                                    Text("运行 \(Formatters.uptime(node.uptime))")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                                MetricProgressView(
-                                    label: "CPU (\(node.maxCpu) 核)",
-                                    valueText: Formatters.percent(node.cpu),
-                                    ratio: node.cpu
-                                )
-                                MetricProgressView(
-                                    label: "内存",
-                                    valueText: "\(Formatters.bytes(node.mem)) / \(Formatters.bytes(node.maxMem))",
-                                    ratio: node.memRatio
-                                )
-                                MetricProgressView(
-                                    label: "系统盘",
-                                    valueText: "\(Formatters.bytes(node.disk)) / \(Formatters.bytes(node.maxDisk))",
-                                    ratio: node.diskRatio
-                                )
-                            }
-                            .padding(.vertical, 6)
-                        }
-                    }
-                }
+                .buttonStyle(.borderedProminent)
             } else {
-                Section {
-                    HStack {
-                        Spacer()
+                ProgressView("正在启动内置 Go 网络核心…")
+            }
+        }
+        .padding(24)
+    }
+
+    private var emptyWelcomeView: some View {
+        VStack(spacing: 18) {
+            ZStack {
+                Circle()
+                    .fill(Color.accentColor.opacity(0.14))
+                    .frame(width: 84, height: 84)
+                Image(systemName: "server.rack")
+                    .font(.system(size: 36, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+            }
+            Text("欢迎使用 PVEClient")
+                .font(.title2.bold())
+            Text("内置独立 Tailscale 节点，支持内网直连、Tailscale 隧道与公网远程自动无缝切换。")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 28)
+
+            Button {
+                showAddServer = true
+            } label: {
+                Label("添加第一个 Proxmox 服务器", systemImage: "plus")
+                    .font(.headline)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+        }
+        .padding()
+    }
+
+    private var clusterScrollContent: some View {
+        ScrollView {
+            LazyVStack(spacing: 14) {
+                if let err = appState.sessionError {
+                    errorBanner(err)
+                }
+
+                if let snap = appState.snapshot {
+                    heroClusterCard(snap)
+                    ringGaugesRow(snap)
+
+                    SectionLabelRow(
+                        title: "集群节点 (\(snap.nodes.count))",
+                        trailing: "下拉刷新"
+                    )
+
+                    ForEach(Array(snap.nodes.enumerated()), id: \.element.id) { idx, node in
+                        nodeCard(node, index: idx + 1)
+                    }
+                } else {
+                    VStack(spacing: 14) {
                         if appState.isConnecting {
-                            ProgressView("正在探测最优链路并连接 Proxmox…")
-                                .padding(.vertical, 28)
+                            ProgressView()
+                            Text("正在探测最优链路并连接 Proxmox…")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
                         } else {
+                            Image(systemName: "bolt.horizontal.circle")
+                                .font(.system(size: 40))
+                                .foregroundStyle(Color.accentColor)
+                            Text("点击下方按钮探测链路并拉取集群状态")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
                             Button("立即连接") {
                                 Task { await appState.connectActiveServer(forceProbe: true) }
                             }
                             .buttonStyle(.borderedProminent)
-                            .padding(.vertical, 24)
                         }
-                        Spacer()
                     }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 40)
+                    .pveCard()
                 }
             }
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+            .padding(.bottom, 24)
         }
-        .listStyle(.insetGrouped)
         .refreshable {
             await appState.refreshCluster()
         }
     }
 
-    private func kpiTile(title: String, value: String, subtitle: String, icon: String, color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                Image(systemName: icon)
-                    .font(.caption)
-                    .foregroundStyle(color)
-                Text(title)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            Text(value)
-                .font(.title3.bold().monospacedDigit())
-            Text(subtitle)
-                .font(.caption2)
+    private func errorBanner(_ err: String) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("连接异常", systemImage: "exclamationmark.circle.fill")
+                .font(.subheadline.bold())
+                .foregroundStyle(.red)
+            Text(err)
+                .font(.caption)
                 .foregroundStyle(.secondary)
+            HStack(spacing: 10) {
+                Button("重新探测") {
+                    Task { await appState.connectActiveServer(forceProbe: true) }
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+
+                Button("查看诊断日志") {
+                    selectedTab = 3
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+        .pveCard()
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .stroke(Color.red.opacity(0.35), lineWidth: 1)
+        )
+    }
+
+    private func heroClusterCard(_ snap: PveClusterSnapshot) -> some View {
+        let onlineNodes = snap.nodes.filter(\.isOnline).count
+        return VStack(alignment: .leading, spacing: 16) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("PROXMOX VE CLUSTER")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(.white.opacity(0.7))
+                        .tracking(0.8)
+                    Text("\(appState.activeServer?.name ?? "主集群") · \(snap.nodes.count) 节点")
+                        .font(.title3.bold())
+                        .foregroundStyle(.white)
+                }
+                Spacer()
+                Text(onlineNodes == snap.nodes.count ? "● 全部在线" : "● \(onlineNodes)/\(snap.nodes.count) 在线")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(Color(red: 0.53, green: 0.94, blue: 0.67))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Color.green.opacity(0.22), in: Capsule())
+            }
+
+            HStack(spacing: 10) {
+                heroStatBox(value: "\(snap.runningVms) / \(snap.totalVms)", label: "QEMU 虚拟机")
+                heroStatBox(value: "\(snap.runningContainers) / \(snap.totalContainers)", label: "LXC 容器")
+                heroStatBox(value: "\(snap.totalCpus) 核", label: "集群总算力")
+            }
+        }
+        .padding(18)
+        .background(AppTheme.heroGradient, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .stroke(Color.white.opacity(0.14), lineWidth: 1)
+        )
+        .shadow(color: Color.black.opacity(0.22), radius: 14, y: 8)
+    }
+
+    private func heroStatBox(value: String, label: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(value)
+                .font(.headline.bold().monospacedDigit())
+                .foregroundStyle(.white)
+            Text(label)
+                .font(.caption2)
+                .foregroundStyle(.white.opacity(0.75))
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(10)
+        .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+    }
+
+    private func ringGaugesRow(_ snap: PveClusterSnapshot) -> some View {
+        let memRatio = snap.totalMem > 0 ? Double(snap.usedMem) / Double(snap.totalMem) : 0
+        let totalDisk = snap.storages.reduce(Int64(0)) { $0 + $1.total }
+        let usedDisk = snap.storages.reduce(Int64(0)) { $0 + $1.used }
+        let diskRatio = totalDisk > 0 ? Double(usedDisk) / Double(totalDisk) : 0
+
+        return HStack(spacing: 10) {
+            RingGaugeCard(
+                title: "CPU",
+                subtitle: "\(snap.totalCpus) vCPU",
+                ratio: snap.avgCpuUsage,
+                tint: .blue
+            )
+            RingGaugeCard(
+                title: "内存",
+                subtitle: "\(Formatters.bytes(snap.usedMem))",
+                ratio: memRatio,
+                tint: .teal
+            )
+            RingGaugeCard(
+                title: "存储",
+                subtitle: totalDisk > 0 ? Formatters.bytes(usedDisk) : "--",
+                ratio: diskRatio,
+                tint: .purple
+            )
+        }
+    }
+
+    private func nodeCard(_ node: PveNode, index: Int) -> some View {
+        let badgeColor: Color = index % 2 == 1 ? .blue : .purple
+        return NavigationLink {
+            NodeDetailView(node: node)
+        } label: {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 10) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .fill(badgeColor.opacity(0.16))
+                            .frame(width: 36, height: 36)
+                        Text("N\(index)")
+                            .font(.subheadline.bold())
+                            .foregroundStyle(badgeColor)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(node.node)
+                            .font(.headline)
+                            .foregroundStyle(.primary)
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(node.isOnline ? Color.green : Color.red)
+                                .frame(width: 7, height: 7)
+                            Text("运行 \(Formatters.uptime(node.uptime)) · \(node.maxCpu) 核")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
+
+                CapsuleMetricBar(
+                    label: "CPU 负载",
+                    valueText: Formatters.percent(node.cpu),
+                    ratio: node.cpu,
+                    tint: .blue
+                )
+                CapsuleMetricBar(
+                    label: "内存占用",
+                    valueText: "\(Formatters.bytes(node.mem)) / \(Formatters.bytes(node.maxMem))",
+                    ratio: node.memRatio,
+                    tint: .teal
+                )
+                CapsuleMetricBar(
+                    label: "系统盘",
+                    valueText: "\(Formatters.bytes(node.disk)) / \(Formatters.bytes(node.maxDisk))",
+                    ratio: node.diskRatio,
+                    tint: .purple
+                )
+            }
+            .pveCard()
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -266,21 +359,14 @@ struct NodeDetailView: View {
     @State private var alertMessage: String?
 
     var body: some View {
-        List {
-            Section("实时资源") {
-                MetricProgressView(label: "CPU (\(node.maxCpu) 核)", valueText: Formatters.percent(node.cpu), ratio: node.cpu)
-                MetricProgressView(label: "内存", valueText: "\(Formatters.bytes(node.mem)) / \(Formatters.bytes(node.maxMem))", ratio: node.memRatio)
-                MetricProgressView(label: "系统盘", valueText: "\(Formatters.bytes(node.disk)) / \(Formatters.bytes(node.maxDisk))", ratio: node.diskRatio)
-            }
+        ScrollView {
+            VStack(spacing: 14) {
+                HStack(spacing: 10) {
+                    RingGaugeCard(title: "CPU", subtitle: "\(node.maxCpu) 核", ratio: node.cpu, tint: .blue)
+                    RingGaugeCard(title: "内存", subtitle: Formatters.bytes(node.mem), ratio: node.memRatio, tint: .teal)
+                    RingGaugeCard(title: "系统盘", subtitle: Formatters.bytes(node.disk), ratio: node.diskRatio, tint: .purple)
+                }
 
-            Section("系统信息") {
-                LabeledContent("运行时间", value: Formatters.uptime(node.uptime))
-                LabeledContent("CPU 型号", value: cpuModel)
-                LabeledContent("PVE 版本", value: pveVersion)
-                LabeledContent("内核版本", value: kernelVersion)
-            }
-
-            Section {
                 RrdChartCard(
                     title: "节点资源趋势",
                     points: rrdPoints,
@@ -289,39 +375,63 @@ struct NodeDetailView: View {
                 ) {
                     Task { await loadDetails() }
                 }
+                .pveCard()
+
+                VStack(spacing: 10) {
+                    NavigationLink {
+                        XtermConsoleView(title: "Shell · \(node.node)", node: node.node, guestType: nil, vmid: nil)
+                    } label: {
+                        Label("打开节点 Shell 终端", systemImage: "terminal.fill")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 4)
+                    }
+                    .buttonStyle(.borderedProminent)
+
+                    HStack(spacing: 10) {
+                        Button {
+                            pendingPowerCommand = ("reboot", "重启")
+                        } label: {
+                            Label("重启节点", systemImage: "arrow.triangle.2.circlepath")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+
+                        Button(role: .destructive) {
+                            pendingPowerCommand = ("shutdown", "关机")
+                        } label: {
+                            Label("关闭节点", systemImage: "power")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                }
+                .pveCard()
+
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("系统信息")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(.secondary)
+                    infoRow("运行时间", Formatters.uptime(node.uptime))
+                    Divider()
+                    infoRow("CPU 型号", cpuModel)
+                    Divider()
+                    infoRow("PVE 版本", pveVersion)
+                    Divider()
+                    infoRow("内核版本", kernelVersion)
+                }
+                .pveCard()
             }
-
-            Section("节点管理") {
-                NavigationLink {
-                    XtermConsoleView(title: "Shell · \(node.node)", node: node.node, guestType: nil, vmid: nil)
-                } label: {
-                    Label("打开节点 Shell 终端", systemImage: "terminal.fill")
-                }
-
-                Button {
-                    pendingPowerCommand = ("reboot", "重启")
-                } label: {
-                    Label("重启宿主机节点", systemImage: "arrow.triangle.2.circlepath")
-                }
-
-                Button(role: .destructive) {
-                    pendingPowerCommand = ("shutdown", "关机")
-                } label: {
-                    Label("关闭宿主机节点", systemImage: "power")
-                }
-            }
+            .padding(16)
         }
-        .listStyle(.insetGrouped)
+        .background(AppTheme.canvas.ignoresSafeArea())
         .navigationTitle(node.node)
         .navigationBarTitleDisplayMode(.inline)
         .task { await loadDetails() }
         .refreshable { await loadDetails() }
         .confirmationDialog(
             "确认\(pendingPowerCommand?.label ?? "")节点 \(node.node)？",
-            isPresented: Binding(
-                get: { pendingPowerCommand != nil },
-                set: { if !$0 { pendingPowerCommand = nil } }
-            ),
+            isPresented: Binding(get: { pendingPowerCommand != nil }, set: { if !$0 { pendingPowerCommand = nil } }),
             titleVisibility: .visible
         ) {
             if let action = pendingPowerCommand {
@@ -337,6 +447,18 @@ struct NodeDetailView: View {
             Button("好", role: .cancel) {}
         } message: {
             Text(alertMessage ?? "")
+        }
+    }
+
+    private func infoRow(_ label: String, _ value: String) -> some View {
+        HStack(alignment: .top) {
+            Text(label)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            Spacer()
+            Text(value)
+                .font(.subheadline)
+                .multilineTextAlignment(.trailing)
         }
     }
 

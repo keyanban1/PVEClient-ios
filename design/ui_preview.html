@@ -1,0 +1,897 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PVEClient-ios — 原生界面设计预览 (1:1 HTML)</title>
+  <style>
+    :root {
+      --bg-page: #07090f;
+      --bg-canvas: #0b0e14;
+      --bg-card: #141923;
+      --bg-card-elev: #1b2230;
+      --border-subtle: rgba(255, 255, 255, 0.08);
+      --text-primary: #f4f7fb;
+      --text-secondary: #8c98ad;
+      --accent: #3b82f6;
+      --accent-soft: rgba(59, 130, 246, 0.16);
+      --green: #22c55e;
+      --green-soft: rgba(34, 197, 94, 0.16);
+      --purple: #a855f7;
+      --purple-soft: rgba(168, 85, 247, 0.18);
+      --orange: #f59e0b;
+      --orange-soft: rgba(245, 158, 11, 0.16);
+      --red: #ef4444;
+      --red-soft: rgba(239, 68, 68, 0.16);
+      --teal: #14b8a6;
+      --tabbar-bg: rgba(18, 22, 31, 0.86);
+      --hero-grad: linear-gradient(135deg, #162447 0%, #111827 55%, #191433 100%);
+      --ts-grad: linear-gradient(135deg, #0d2b26 0%, #111827 55%, #1c1538 100%);
+      --shadow-card: 0 8px 24px rgba(0, 0, 0, 0.28);
+    }
+
+    [data-theme="light"] {
+      --bg-page: #dde4ef;
+      --bg-canvas: #f2f5f9;
+      --bg-card: #ffffff;
+      --bg-card-elev: #f1f5f9;
+      --border-subtle: rgba(15, 23, 42, 0.08);
+      --text-primary: #0f172a;
+      --text-secondary: #64748b;
+      --accent: #2563eb;
+      --accent-soft: rgba(37, 99, 235, 0.11);
+      --green: #16a34a;
+      --green-soft: rgba(22, 163, 74, 0.12);
+      --purple: #9333ea;
+      --purple-soft: rgba(147, 51, 234, 0.12);
+      --orange: #d97706;
+      --orange-soft: rgba(217, 119, 6, 0.12);
+      --red: #dc2626;
+      --red-soft: rgba(220, 38, 38, 0.12);
+      --teal: #0d9488;
+      --tabbar-bg: rgba(255, 255, 255, 0.88);
+      --hero-grad: linear-gradient(135deg, #1d4ed8 0%, #1e3a8a 58%, #4c1d95 100%);
+      --ts-grad: linear-gradient(135deg, #0f766e 0%, #115e59 55%, #3730a3 100%);
+      --shadow-card: 0 4px 16px rgba(15, 23, 42, 0.06);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-font-smoothing: antialiased; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: radial-gradient(circle at 20% 20%, rgba(59,130,246,0.16), transparent 45%),
+                  radial-gradient(circle at 80% 80%, rgba(168,85,247,0.14), transparent 45%),
+                  var(--bg-page);
+      color: var(--text-primary);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 20px 16px 36px;
+    }
+
+    /* Top PC Control Bar */
+    .pc-controls {
+      width: 100%;
+      max-width: 960px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 20px;
+      padding: 12px 18px;
+      background: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      border-radius: 16px;
+      box-shadow: var(--shadow-card);
+    }
+    .pc-title { display: flex; align-items: center; gap: 10px; }
+    .pc-badge {
+      padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 700;
+      background: var(--accent-soft); color: var(--accent);
+    }
+    .pc-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+    .ctrl-btn {
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-card-elev);
+      color: var(--text-primary);
+      padding: 7px 13px;
+      border-radius: 10px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .ctrl-btn:hover { border-color: var(--accent); color: var(--accent); }
+    .ctrl-btn.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+
+    /* iPhone 16 Pro Frame */
+    .phone-frame {
+      width: 393px;
+      height: 852px;
+      background: var(--bg-canvas);
+      border-radius: 54px;
+      border: 10px solid #1e222b;
+      box-shadow: 0 28px 80px rgba(0, 0, 0, 0.55), inset 0 0 0 1px rgba(255,255,255,0.12);
+      position: relative;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* Status Bar + Dynamic Island */
+    .status-bar {
+      height: 54px;
+      padding: 14px 26px 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 14px;
+      font-weight: 700;
+      z-index: 20;
+      flex-shrink: 0;
+    }
+    .dynamic-island {
+      width: 122px;
+      height: 34px;
+      background: #000;
+      border-radius: 20px;
+      position: absolute;
+      top: 11px;
+      left: 50%;
+      transform: translateX(-50%);
+    }
+    .status-icons { display: flex; gap: 6px; font-size: 12px; opacity: 0.9; }
+
+    /* Screen Container */
+    .screen {
+      flex: 1;
+      overflow-y: auto;
+      padding: 4px 16px 96px;
+      scrollbar-width: none;
+    }
+    .screen::-webkit-scrollbar { display: none; }
+
+    /* Nav Header */
+    .nav-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin: 6px 0 14px;
+    }
+    .nav-title { font-size: 26px; font-weight: 800; letter-spacing: -0.5px; }
+    .route-pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 6px 11px; border-radius: 999px;
+      font-size: 12px; font-weight: 700; cursor: pointer;
+      border: 1px solid rgba(34, 197, 94, 0.35);
+      background: var(--green-soft); color: var(--green);
+      transition: transform 0.15s;
+    }
+    .route-pill:active { transform: scale(0.96); }
+    .route-pill.ts { background: var(--purple-soft); color: var(--purple); border-color: rgba(168,85,247,0.35); }
+    .route-pill.pub { background: var(--accent-soft); color: var(--accent); border-color: rgba(59,130,246,0.35); }
+    .pulse-dot {
+      width: 7px; height: 7px; border-radius: 50%; background: currentColor;
+      box-shadow: 0 0 8px currentColor;
+    }
+
+    /* Hero Card */
+    .hero-card {
+      background: var(--hero-grad);
+      border-radius: 22px;
+      padding: 18px;
+      color: #ffffff;
+      border: 1px solid rgba(255,255,255,0.12);
+      box-shadow: 0 14px 32px rgba(20, 40, 100, 0.28);
+      margin-bottom: 14px;
+      position: relative;
+      overflow: hidden;
+    }
+    .hero-card::after {
+      content: "";
+      position: absolute;
+      width: 160px; height: 160px;
+      right: -35px; top: -45px;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(96,165,250,0.35), transparent 70%);
+      pointer-events: none;
+    }
+    .hero-top { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 14px; }
+    .hero-sub { font-size: 11px; opacity: 0.72; text-transform: uppercase; letter-spacing: 0.8px; }
+    .hero-name { font-size: 20px; font-weight: 800; margin-top: 2px; }
+    .hero-health {
+      padding: 4px 10px; border-radius: 999px; font-size: 11px; font-weight: 700;
+      background: rgba(34,197,94,0.22); color: #86efac; border: 1px solid rgba(134,239,172,0.3);
+    }
+    .hero-stats {
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;
+    }
+    .hero-stat-box {
+      background: rgba(255,255,255,0.09);
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 14px;
+      padding: 10px 10px;
+    }
+    .hero-stat-val { font-size: 17px; font-weight: 800; font-variant-numeric: tabular-nums; }
+    .hero-stat-lbl { font-size: 10px; opacity: 0.74; margin-top: 2px; }
+
+    /* Cards & Section Titles */
+    .sec-head {
+      display: flex; justify-content: space-between; align-items: center;
+      margin: 16px 2px 10px;
+    }
+    .sec-title { font-size: 14px; font-weight: 700; color: var(--text-secondary); letter-spacing: 0.2px; }
+    .card {
+      background: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      border-radius: 20px;
+      padding: 15px;
+      box-shadow: var(--shadow-card);
+      margin-bottom: 12px;
+    }
+
+    /* Ring Gauges Row */
+    .gauges-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 12px; }
+    .gauge-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      border-radius: 18px;
+      padding: 12px 8px;
+      display: flex; flex-direction: column; align-items: center;
+      box-shadow: var(--shadow-card);
+    }
+    .ring-wrap { position: relative; width: 64px; height: 64px; margin-bottom: 8px; }
+    .ring-wrap svg { transform: rotate(-90deg); }
+    .ring-val {
+      position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+      font-size: 13px; font-weight: 800; font-variant-numeric: tabular-nums;
+    }
+    .gauge-lbl { font-size: 12px; font-weight: 700; }
+    .gauge-sub { font-size: 10px; color: var(--text-secondary); margin-top: 2px; }
+
+    /* Node Card */
+    .node-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+    .node-left { display: flex; align-items: center; gap: 9px; }
+    .node-icon {
+      width: 34px; height: 34px; border-radius: 11px;
+      background: var(--accent-soft); color: var(--accent);
+      display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 14px;
+    }
+    .node-name { font-size: 15px; font-weight: 700; }
+    .node-meta { font-size: 11px; color: var(--text-secondary); margin-top: 1px; }
+    .mini-pill {
+      padding: 5px 10px; border-radius: 10px; font-size: 11px; font-weight: 700;
+      background: var(--bg-card-elev); color: var(--text-primary);
+      border: 1px solid var(--border-subtle); cursor: pointer;
+    }
+    .bar-row { margin-bottom: 9px; }
+    .bar-row:last-child { margin-bottom: 0; }
+    .bar-labels { display: flex; justify-content: space-between; font-size: 11px; margin-bottom: 4px; }
+    .bar-labels span:first-child { color: var(--text-secondary); }
+    .bar-labels span:last-child { font-weight: 700; font-variant-numeric: tabular-nums; }
+    .bar-track { height: 7px; border-radius: 999px; background: var(--bg-card-elev); overflow: hidden; }
+    .bar-fill { height: 100%; border-radius: 999px; }
+
+    /* Guests View */
+    .search-box {
+      width: 100%; padding: 10px 14px; border-radius: 14px;
+      background: var(--bg-card); border: 1px solid var(--border-subtle);
+      color: var(--text-primary); font-size: 13px; margin-bottom: 10px; outline: none;
+    }
+    .chips-row { display: flex; gap: 7px; margin-bottom: 12px; overflow-x: auto; }
+    .chip {
+      padding: 6px 12px; border-radius: 999px; font-size: 12px; font-weight: 600;
+      background: var(--bg-card); border: 1px solid var(--border-subtle);
+      color: var(--text-secondary); cursor: pointer; white-space: nowrap;
+    }
+    .chip.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+
+    .guest-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      border-radius: 18px;
+      padding: 13px 14px;
+      margin-bottom: 10px;
+      box-shadow: var(--shadow-card);
+      position: relative;
+      overflow: hidden;
+      cursor: pointer;
+    }
+    .guest-card::before {
+      content: ""; position: absolute; left: 0; top: 12px; bottom: 12px; width: 3.5px; border-radius: 4px;
+      background: var(--green);
+    }
+    .guest-card.stopped::before { background: var(--text-secondary); opacity: 0.4; }
+    .guest-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; padding-left: 6px; }
+    .vmid-tag {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 7px;
+      background: var(--bg-card-elev); color: var(--text-secondary); margin-right: 6px;
+    }
+    .guest-name { font-size: 14px; font-weight: 700; }
+    .guest-type { font-size: 10px; font-weight: 700; padding: 3px 7px; border-radius: 7px; background: var(--accent-soft); color: var(--accent); }
+    .guest-type.lxc { background: rgba(20,184,166,0.16); color: var(--teal); }
+    .guest-metrics { display: flex; gap: 14px; padding-left: 6px; font-size: 11px; color: var(--text-secondary); margin-bottom: 10px; }
+    .guest-actions { display: flex; gap: 7px; padding-left: 6px; }
+    .act-pill {
+      padding: 5px 11px; border-radius: 9px; font-size: 11px; font-weight: 700;
+      border: 1px solid var(--border-subtle); background: var(--bg-card-elev); color: var(--text-primary);
+      cursor: pointer;
+    }
+    .act-pill.primary { background: var(--accent-soft); color: var(--accent); border-color: rgba(59,130,246,0.3); }
+    .act-pill.danger { background: var(--red-soft); color: var(--red); border-color: rgba(239,68,68,0.28); }
+
+    /* Tailscale Card */
+    .ts-hero {
+      background: var(--ts-grad);
+      border-radius: 22px; padding: 18px; color: #fff;
+      border: 1px solid rgba(255,255,255,0.12); margin-bottom: 14px;
+    }
+    .ts-ip {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 20px; font-weight: 800; margin: 8px 0 4px;
+    }
+    .peer-row {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 11px 0; border-bottom: 1px solid var(--border-subtle);
+    }
+    .peer-row:last-child { border-bottom: none; padding-bottom: 0; }
+
+    /* Log Console */
+    .log-box {
+      background: #0a0d12; color: #e2e8f0; border-radius: 16px;
+      padding: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px; line-height: 1.55; border: 1px solid var(--border-subtle);
+    }
+    .log-line { margin-bottom: 7px; word-break: break-all; }
+    .lvl { padding: 1px 5px; border-radius: 4px; font-size: 9px; font-weight: 800; margin-right: 5px; }
+    .lvl.info { background: rgba(59,130,246,0.25); color: #93c5fd; }
+    .lvl.warn { background: rgba(245,158,11,0.25); color: #fcd34d; }
+    .lvl.err { background: rgba(239,68,68,0.28); color: #fca5a5; }
+
+    /* Bottom Floating Glass Tab Bar */
+    .tab-bar {
+      position: absolute;
+      left: 14px; right: 14px; bottom: 18px;
+      height: 64px;
+      background: var(--tabbar-bg);
+      backdrop-filter: blur(22px);
+      -webkit-backdrop-filter: blur(22px);
+      border: 1px solid var(--border-subtle);
+      border-radius: 26px;
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      padding: 6px;
+      box-shadow: 0 12px 32px rgba(0,0,0,0.32);
+      z-index: 30;
+    }
+    .tab-item {
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      gap: 3px; border-radius: 20px; cursor: pointer;
+      color: var(--text-secondary); font-size: 10px; font-weight: 600;
+      transition: all 0.16s; position: relative;
+    }
+    .tab-item.active { background: var(--accent-soft); color: var(--accent); }
+    .tab-icon { font-size: 18px; line-height: 1; }
+    .ts-dot {
+      position: absolute; top: 8px; right: 16px; width: 7px; height: 7px;
+      border-radius: 50%; background: var(--green); box-shadow: 0 0 6px var(--green);
+    }
+
+    /* Bottom Sheet Modal */
+    .sheet-backdrop {
+      position: absolute; inset: 0; background: rgba(0,0,0,0.55);
+      backdrop-filter: blur(4px); z-index: 50; display: none;
+      align-items: flex-end;
+    }
+    .sheet-backdrop.open { display: flex; }
+    .sheet {
+      width: 100%; background: var(--bg-card);
+      border-top-left-radius: 28px; border-top-right-radius: 28px;
+      padding: 12px 18px 30px; border-top: 1px solid var(--border-subtle);
+    }
+    .sheet-handle {
+      width: 40px; height: 4px; border-radius: 4px; background: var(--text-secondary);
+      opacity: 0.35; margin: 0 auto 14px;
+    }
+    .route-opt {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 12px; border-radius: 14px; margin-bottom: 8px;
+      background: var(--bg-card-elev); border: 1.5px solid transparent; cursor: pointer;
+    }
+    .route-opt.selected { border-color: var(--accent); background: var(--accent-soft); }
+
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div class="pc-controls">
+    <div class="pc-title">
+      <strong style="font-size:15px;">PVEClient-ios 原生 UI 1:1 交互预览</strong>
+      <span class="pc-badge">iPhone 16 Pro · 全屏无黑框</span>
+    </div>
+    <div class="pc-actions">
+      <button class="ctrl-btn active" id="btnDark" onclick="setTheme('dark')">🌙 深色模式</button>
+      <button class="ctrl-btn" id="btnLight" onclick="setTheme('light')">☀️ 浅色模式</button>
+      <button class="ctrl-btn" onclick="openSheet()">⚡ 演示链路切换弹窗</button>
+    </div>
+  </div>
+
+  <div class="phone-frame">
+    <div class="dynamic-island"></div>
+    <div class="status-bar">
+      <span>17:02</span>
+      <div class="status-icons"><span>5G</span><span>Wi-Fi</span><span>100%</span></div>
+    </div>
+
+    <!-- TAB 0: DASHBOARD -->
+    <div class="screen" id="tab-0">
+      <div class="nav-row">
+        <div class="nav-title">HomeLab</div>
+        <div class="route-pill" id="routePill" onclick="openSheet()">
+          <span class="pulse-dot"></span>
+          <span id="routePillText">内网 4ms</span>
+        </div>
+      </div>
+
+      <div class="hero-card">
+        <div class="hero-top">
+          <div>
+            <div class="hero-sub">Proxmox VE 8.3 Cluster</div>
+            <div class="hero-name">PVE 主集群 · 2 节点</div>
+          </div>
+          <div class="hero-health">● 全部在线</div>
+        </div>
+        <div class="hero-stats">
+          <div class="hero-stat-box">
+            <div class="hero-stat-val">6 / 8</div>
+            <div class="hero-stat-lbl">QEMU 虚拟机</div>
+          </div>
+          <div class="hero-stat-box">
+            <div class="hero-stat-val">11 / 12</div>
+            <div class="hero-stat-lbl">LXC 容器</div>
+          </div>
+          <div class="hero-stat-box">
+            <div class="hero-stat-val">32 核</div>
+            <div class="hero-stat-lbl">集群总算力</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="gauges-grid">
+        <div class="gauge-card">
+          <div class="ring-wrap">
+            <svg width="64" height="64">
+              <circle cx="32" cy="32" r="26" fill="none" stroke="rgba(148,163,184,0.18)" stroke-width="6"/>
+              <circle cx="32" cy="32" r="26" fill="none" stroke="#3b82f6" stroke-width="6" stroke-linecap="round" stroke-dasharray="163.3" stroke-dashoffset="114"/>
+            </svg>
+            <div class="ring-val">30%</div>
+          </div>
+          <div class="gauge-lbl">CPU</div>
+          <div class="gauge-sub">32 vCPU</div>
+        </div>
+        <div class="gauge-card">
+          <div class="ring-wrap">
+            <svg width="64" height="64">
+              <circle cx="32" cy="32" r="26" fill="none" stroke="rgba(148,163,184,0.18)" stroke-width="6"/>
+              <circle cx="32" cy="32" r="26" fill="none" stroke="#14b8a6" stroke-width="6" stroke-linecap="round" stroke-dasharray="163.3" stroke-dashoffset="62"/>
+            </svg>
+            <div class="ring-val">62%</div>
+          </div>
+          <div class="gauge-lbl">内存</div>
+          <div class="gauge-sub">39.7 / 64 GB</div>
+        </div>
+        <div class="gauge-card">
+          <div class="ring-wrap">
+            <svg width="64" height="64">
+              <circle cx="32" cy="32" r="26" fill="none" stroke="rgba(148,163,184,0.18)" stroke-width="6"/>
+              <circle cx="32" cy="32" r="26" fill="none" stroke="#a855f7" stroke-width="6" stroke-linecap="round" stroke-dasharray="163.3" stroke-dashoffset="85"/>
+            </svg>
+            <div class="ring-val">48%</div>
+          </div>
+          <div class="gauge-lbl">存储</div>
+          <div class="gauge-sub">1.9 / 4.0 TB</div>
+        </div>
+      </div>
+
+      <div class="sec-head">
+        <span class="sec-title">集群节点 (2)</span>
+        <span style="font-size:11px; color:var(--accent); font-weight:600;">下拉刷新</span>
+      </div>
+
+      <div class="card">
+        <div class="node-head">
+          <div class="node-left">
+            <div class="node-icon">N1</div>
+            <div>
+              <div class="node-name">pve-node1</div>
+              <div class="node-meta">● 在线 · 运行 42天 6小时 · 16 核</div>
+            </div>
+          </div>
+          <button class="mini-pill">Shell ›</button>
+        </div>
+        <div class="bar-row">
+          <div class="bar-labels"><span>CPU 负载</span><span>28.4%</span></div>
+          <div class="bar-track"><div class="bar-fill" style="width:28.4%; background:#3b82f6;"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-labels"><span>内存占用</span><span>24.2 / 32.0 GB</span></div>
+          <div class="bar-track"><div class="bar-fill" style="width:75%; background:#14b8a6;"></div></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="node-head">
+          <div class="node-left">
+            <div class="node-icon" style="background:var(--purple-soft); color:var(--purple);">N2</div>
+            <div>
+              <div class="node-name">pve-node2</div>
+              <div class="node-meta">● 在线 · 运行 19天 14小时 · 16 核</div>
+            </div>
+          </div>
+          <button class="mini-pill">Shell ›</button>
+        </div>
+        <div class="bar-row">
+          <div class="bar-labels"><span>CPU 负载</span><span>31.8%</span></div>
+          <div class="bar-track"><div class="bar-fill" style="width:31.8%; background:#3b82f6;"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-labels"><span>内存占用</span><span>15.5 / 32.0 GB</span></div>
+          <div class="bar-track"><div class="bar-fill" style="width:48%; background:#14b8a6;"></div></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 1: GUESTS -->
+    <div class="screen hidden" id="tab-1">
+      <div class="nav-row">
+        <div class="nav-title">VM & 容器</div>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <div class="route-pill" onclick="openSheet()"><span class="pulse-dot"></span><span>内网 4ms</span></div>
+          <button class="act-pill primary" style="padding:6px 10px;border-radius:999px;" onclick="openModal('createVmSheet')">＋ 新建 VM</button>
+        </div>
+      </div>
+      <input class="search-box" placeholder="🔍 搜索名称、VMID 或节点…" />
+      <div class="chips-row">
+        <span class="chip active">全部 (18)</span>
+        <span class="chip">QEMU VM (8)</span>
+        <span class="chip">LXC 容器 (10)</span>
+        <span class="chip">仅运行中</span>
+      </div>
+
+      <div class="guest-card">
+        <div class="guest-top">
+          <div><span class="vmid-tag">100</span><span class="guest-name">OpenWrt-Main</span></div>
+          <span class="guest-type">VM</span>
+        </div>
+        <div class="guest-metrics">
+          <span>● pve-node1</span><span>CPU 6.2%</span><span>内存 512 MB / 2 GB</span>
+        </div>
+        <div class="guest-actions">
+          <button class="act-pill primary">🖥️ noVNC</button>
+          <button class="act-pill">↻ 重启</button>
+          <button class="act-pill danger">⏻ 关机</button>
+        </div>
+      </div>
+
+      <div class="guest-card">
+        <div class="guest-top">
+          <div><span class="vmid-tag">102</span><span class="guest-name">Docker-HomeLab</span></div>
+          <span class="guest-type lxc">LXC</span>
+        </div>
+        <div class="guest-metrics">
+          <span>● pve-node1</span><span>CPU 18.5%</span><span>内存 6.4 / 16 GB</span>
+        </div>
+        <div class="guest-actions">
+          <button class="act-pill primary">⌨️ Shell 终端</button>
+          <button class="act-pill">↻ 重启</button>
+          <button class="act-pill danger">⏻ 关机</button>
+        </div>
+      </div>
+
+      <div class="guest-card stopped">
+        <div class="guest-top">
+          <div><span class="vmid-tag">108</span><span class="guest-name">Windows-11-Dev</span></div>
+          <span class="guest-type">VM</span>
+        </div>
+        <div class="guest-metrics">
+          <span>○ 已关机 · pve-node2</span><span>8 vCPU · 16 GB</span>
+        </div>
+        <div class="guest-actions">
+          <button class="act-pill primary">▶ 一键开机</button>
+          <button class="act-pill danger" onclick="openModal('deleteVmSheet')">🗑 删除 VM</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 2: STORAGE & TASKS -->
+    <div class="screen hidden" id="tab-2">
+      <div class="nav-row">
+        <div class="nav-title">存储 & 任务</div>
+        <div class="route-pill" onclick="openSheet()"><span class="pulse-dot"></span><span>内网 4ms</span></div>
+      </div>
+      <div class="chips-row">
+        <span class="chip active">存储池 (3)</span>
+        <span class="chip">近期任务 (24)</span>
+      </div>
+      <div class="card">
+        <div class="node-head" style="margin-bottom:8px;">
+          <div class="node-name">nvme-zfs-pool</div>
+          <span class="vmid-tag">zfs · pve-node1</span>
+        </div>
+        <div class="bar-row">
+          <div class="bar-labels"><span>已用 54.2%</span><span>1.08 TB / 2.00 TB</span></div>
+          <div class="bar-track"><div class="bar-fill" style="width:54.2%; background:#a855f7;"></div></div>
+        </div>
+        <div style="font-size:11px; color:var(--text-secondary); margin-top:8px;">内容：images, rootdir</div>
+      </div>
+      <div class="card">
+        <div class="node-head" style="margin-bottom:8px;">
+          <div class="node-name">local-lvm</div>
+          <span class="vmid-tag">lvmthin · pve-node1</span>
+        </div>
+        <div class="bar-row">
+          <div class="bar-labels"><span>已用 31.0%</span><span>142 GB / 458 GB</span></div>
+          <div class="bar-track"><div class="bar-fill" style="width:31%; background:#3b82f6;"></div></div>
+        </div>
+      </div>
+      <div class="sec-head"><span class="sec-title">最新任务流</span></div>
+      <div class="card" style="padding:10px 14px;">
+        <div class="peer-row">
+          <div><div style="font-size:13px;font-weight:700;">qmstart (100)</div><div style="font-size:11px;color:var(--text-secondary);">pve-node1 · root@pam · 16:45:12</div></div>
+          <span style="color:var(--green);font-size:12px;font-weight:700;">OK</span>
+        </div>
+        <div class="peer-row">
+          <div><div style="font-size:13px;font-weight:700;">vzdump (102)</div><div style="font-size:11px;color:var(--text-secondary);">pve-node1 · root@pam · 03:00:01</div></div>
+          <span style="color:var(--green);font-size:12px;font-weight:700;">OK</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 3: SETTINGS -->
+    <div class="screen hidden" id="tab-3">
+      <div class="nav-row"><div class="nav-title">设置</div></div>
+
+      <!-- Tailscale Entry Card -->
+      <div class="card" style="cursor:pointer;" onclick="openSubView('sub-ts')">
+        <div style="display:flex; align-items:center; gap:12px;">
+          <div class="node-icon" style="width:42px;height:42px;background:var(--green-soft);color:var(--green);font-size:18px;">🛡</div>
+          <div style="flex:1;">
+            <div style="display:flex;align-items:center;gap:6px;">
+              <strong style="font-size:15px;">Tailscale 内置节点</strong>
+              <span style="font-size:10px;font-weight:700;padding:2px 7px;border-radius:999px;background:var(--green-soft);color:var(--green);">已连接</span>
+            </div>
+            <div style="font-size:12px;color:var(--text-secondary);margin-top:2px;font-family:monospace;">100.88.12.5 · 3 台设备在线</div>
+          </div>
+          <span style="color:var(--text-secondary);font-size:16px;">›</span>
+        </div>
+      </div>
+
+      <div class="sec-head"><span class="sec-title">Proxmox 服务器</span></div>
+      <div class="card" style="padding:10px 14px;">
+        <div class="peer-row">
+          <div>
+            <div style="font-size:14px;font-weight:700;">✓ HomeLab PVE</div>
+            <div style="font-size:11px;color:var(--text-secondary);">内网 · Tailscale · 公网 · API Token</div>
+          </div>
+          <button class="mini-pill">编辑</button>
+        </div>
+        <div style="padding-top:10px;">
+          <button class="act-pill primary" style="width:100%; padding:9px;">+ 添加 Proxmox 服务器</button>
+        </div>
+      </div>
+
+      <!-- Diagnostic Logs Entry Card -->
+      <div class="card" style="cursor:pointer;" onclick="openSubView('sub-logs')">
+        <div style="display:flex; align-items:center; gap:12px;">
+          <div class="node-icon" style="width:42px;height:42px;background:var(--orange-soft);color:var(--orange);font-size:18px;">📄</div>
+          <div style="flex:1;">
+            <strong style="font-size:15px;">诊断日志收集与清理</strong>
+            <div style="font-size:12px;color:var(--text-secondary);margin-top:2px;">已收集 128 条 · 占用 18.4 KB · 一键分享/清空</div>
+          </div>
+          <span style="color:var(--text-secondary);font-size:16px;">›</span>
+        </div>
+      </div>
+
+      <div class="card">
+        <div style="font-size:13px;font-weight:700;color:var(--text-secondary);margin-bottom:10px;">界面外观</div>
+        <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px;">
+          <button class="act-pill primary" onclick="setTheme('dark')">🌙 深色模式</button>
+          <button class="act-pill" onclick="setTheme('light')">☀️ 浅色模式</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- SUB-VIEW: TAILSCALE INSIDE SETTINGS -->
+    <div class="screen hidden" id="sub-ts">
+      <div class="nav-row">
+        <button class="mini-pill" onclick="backToSettings()">‹ 设置</button>
+        <strong style="font-size:16px;">Tailscale</strong>
+        <span style="width:48px;"></span>
+      </div>
+      <div class="ts-hero">
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <span style="font-size:11px; opacity:0.75; letter-spacing:0.6px;">EMBEDDED TSNET NODE</span>
+          <span class="hero-health">● Running</span>
+        </div>
+        <div class="ts-ip">100.88.12.5</div>
+        <div style="font-size:12px; opacity:0.82;">pveclient-ios.tail9f2a.ts.net · 无需官方 App</div>
+        <div style="display:flex; gap:8px; margin-top:14px;">
+          <button class="act-pill" style="background:rgba(255,255,255,0.16); color:#fff; border:none; flex:1; padding:8px;">停止内置节点</button>
+          <button class="act-pill" style="background:rgba(239,68,68,0.28); color:#fecaca; border:none; padding:8px 14px;">注销重置</button>
+        </div>
+      </div>
+
+      <div class="sec-head"><span class="sec-title">Tailnet 在线设备 (3)</span></div>
+      <div class="card" style="padding:6px 14px;">
+        <div class="peer-row">
+          <div><div style="font-size:14px;font-weight:700;">🟢 pve-node1</div><div style="font-size:11px;color:var(--text-secondary);font-family:monospace;">100.88.12.10 · linux</div></div>
+          <button class="mini-pill">复制 :8006</button>
+        </div>
+        <div class="peer-row">
+          <div><div style="font-size:14px;font-weight:700;">🟢 pve-node2</div><div style="font-size:11px;color:var(--text-secondary);font-family:monospace;">100.88.12.11 · linux</div></div>
+          <button class="mini-pill">复制 :8006</button>
+        </div>
+        <div class="peer-row">
+          <div><div style="font-size:14px;font-weight:700;">🟢 openwrt-gw</div><div style="font-size:11px;color:var(--text-secondary);font-family:monospace;">100.88.12.1 · linux</div></div>
+          <button class="mini-pill">复制 :8006</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- SUB-VIEW: LOGS INSIDE SETTINGS -->
+    <div class="screen hidden" id="sub-logs">
+      <div class="nav-row">
+        <button class="mini-pill" onclick="backToSettings()">‹ 设置</button>
+        <strong style="font-size:16px;">诊断日志中心</strong>
+        <span style="width:48px;"></span>
+      </div>
+      <div class="card">
+        <div style="margin-bottom:10px;">
+          <strong style="font-size:15px;">已收集 128 条日志</strong>
+          <div style="font-size:11px;color:var(--text-secondary);margin-top:2px;">磁盘占用 18.4 KB · 已自动脱敏 Token/密码</div>
+        </div>
+        <div style="display:flex; gap:8px; margin-bottom:10px;">
+          <button class="act-pill primary" style="flex:1; padding:8px;">↗ 分享 .log 文件</button>
+          <button class="act-pill" style="padding:8px 12px;">📋 复制</button>
+          <button class="act-pill danger" style="padding:8px 12px;">🗑 清理</button>
+        </div>
+        <div class="log-box">
+          <div class="log-line"><span class="lvl info">INFO</span>[Go/server] bridge listening on 127.0.0.1:53412</div>
+          <div class="log-line"><span class="lvl info">INFO</span>[Go/router] probe active=lan latency=4ms</div>
+          <div class="log-line"><span class="lvl info">INFO</span>[Go/tsnet] tsnet Running ip=100.88.12.5</div>
+          <div class="log-line"><span class="lvl warn">WARN</span>[iOS/pve] route=public timeout after 3000ms</div>
+          <div class="log-line"><span class="lvl info">INFO</span>[iOS/novnc] connected qemu/100 [REDACTED]</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Floating Glass Tab Bar (4 Tabs) -->
+    <div class="tab-bar">
+      <div class="tab-item active" onclick="switchTab(0, this)"><div class="tab-icon">⊞</div><span>总览</span></div>
+      <div class="tab-item" onclick="switchTab(1, this)"><div class="tab-icon">🖥</div><span>VM/容器</span></div>
+      <div class="tab-item" onclick="switchTab(2, this)"><div class="tab-icon">⛁</div><span>存储/任务</span></div>
+      <div class="tab-item" onclick="switchTab(3, this)"><div class="tab-icon">⚙</div><span>设置</span></div>
+    </div>
+
+    <!-- Route Switcher Bottom Sheet -->
+    <div class="sheet-backdrop" id="routeSheet" onclick="if(event.target===this) closeSheet()">
+      <div class="sheet">
+        <div class="sheet-handle"></div>
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+          <strong style="font-size:16px;">连接链路切换 · HomeLab</strong>
+          <button class="mini-pill" onclick="closeSheet()">完成</button>
+        </div>
+        <div class="route-opt selected" onclick="selectRoute('内网 4ms', '')">
+          <div><div style="font-size:14px;font-weight:700;">✨ 自动优先（推荐）</div><div style="font-size:11px;color:var(--text-secondary);">内网直连 → Tailscale → 公网 自动探测</div></div>
+          <span style="color:var(--accent);font-weight:800;">✓</span>
+        </div>
+        <div class="route-opt" onclick="selectRoute('内网 4ms', '')">
+          <div><div style="font-size:14px;font-weight:700;">🟢 内网直连 (LAN)</div><div style="font-size:11px;color:var(--text-secondary);">https://192.168.1.100:8006 · 4ms</div></div>
+        </div>
+        <div class="route-opt" onclick="selectRoute('Tailscale 24ms', 'ts')">
+          <div><div style="font-size:14px;font-weight:700;">🟣 Tailscale 内置节点 (tsnet)</div><div style="font-size:11px;color:var(--text-secondary);">https://100.88.12.10:8006 · 24ms</div></div>
+        </div>
+        <div class="route-opt" onclick="selectRoute('公网 42ms', 'pub')">
+          <div><div style="font-size:14px;font-weight:700;">🔵 公网远程 (Public)</div><div style="font-size:11px;color:var(--text-secondary);">https://pve.example.com:8006 · 42ms</div></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Create VM Modal Sheet -->
+    <div class="sheet-backdrop" id="createVmSheet" onclick="if(event.target===this) closeModal('createVmSheet')">
+      <div class="sheet" style="max-height:82%; overflow-y:auto;">
+        <div class="sheet-handle"></div>
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+          <button class="mini-pill" onclick="closeModal('createVmSheet')">取消</button>
+          <strong style="font-size:16px;">新建虚拟机 (VM)</strong>
+          <button class="act-pill primary" onclick="closeModal('createVmSheet')">创建</button>
+        </div>
+        <div class="card" style="padding:12px;">
+          <div style="font-size:11px;color:var(--text-secondary);margin-bottom:6px;">宿主机节点 & VMID</div>
+          <div style="display:flex;gap:8px;margin-bottom:8px;">
+            <input class="search-box" style="margin:0;flex:1;" value="pve-node1" />
+            <input class="search-box" style="margin:0;width:90px;text-align:center;" value="109" />
+          </div>
+          <input class="search-box" style="margin:0;" placeholder="虚拟机名称（如 ubuntu-2404）" value="ubuntu-2404" />
+        </div>
+        <div class="card" style="padding:12px;">
+          <div style="font-size:11px;color:var(--text-secondary);margin-bottom:6px;">系统镜像 (ISO) & 硬件配置</div>
+          <input class="search-box" style="margin:0 0 8px;" value="local:iso/ubuntu-24.04-live-server.iso" />
+          <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:8px;">
+            <span>CPU：<strong>4 核</strong></span>
+            <span>内存：<strong>4 GB</strong></span>
+            <span>磁盘：<strong>32 GB (nvme-zfs)</strong></span>
+          </div>
+          <div style="display:flex;gap:6px;">
+            <span class="chip">2 GB</span><span class="chip active">4 GB</span><span class="chip">8 GB</span><span class="chip">16 GB</span>
+          </div>
+        </div>
+        <div class="card" style="padding:12px;display:flex;justify-content:space-between;align-items:center;">
+          <span style="font-size:13px;font-weight:600;">创建完成后自动开机</span>
+          <span style="color:var(--green);font-weight:700;font-size:12px;">● 开启</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Safe Delete VM Modal Sheet -->
+    <div class="sheet-backdrop" id="deleteVmSheet" onclick="if(event.target===this) closeModal('deleteVmSheet')">
+      <div class="sheet">
+        <div class="sheet-handle"></div>
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+          <strong style="font-size:16px;color:var(--red);">⚠ 永久删除 VM 108</strong>
+          <button class="mini-pill" onclick="closeModal('deleteVmSheet')">取消</button>
+        </div>
+        <div style="font-size:12px;color:var(--text-secondary);margin-bottom:12px;">
+          目标：Windows-11-Dev (pve-node2)。此操作不可撤销，请输入 VMID <strong>108</strong> 解锁删除按钮。
+        </div>
+        <div class="card" style="padding:11px;margin-bottom:10px;font-size:12px;">
+          <div style="display:flex;justify-content:space-between;margin-bottom:8px;"><span>清除关联备份/任务 (purge)</span><span style="color:var(--green);font-weight:700;">✓ 开启</span></div>
+          <div style="display:flex;justify-content:space-between;"><span>销毁未引用磁盘</span><span style="color:var(--green);font-weight:700;">✓ 开启</span></div>
+        </div>
+        <input class="search-box" id="delConfirmInput" placeholder="输入 108 确认删除…" oninput="document.getElementById('delConfirmBtn').disabled = this.value.trim() !== '108'" />
+        <button id="delConfirmBtn" class="act-pill danger" disabled style="width:100%;padding:11px;font-size:13px;opacity:0.9;" onclick="closeModal('deleteVmSheet')">确认永久删除 VM 108</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    function hideAllScreens() {
+      ['tab-0', 'tab-1', 'tab-2', 'tab-3', 'sub-ts', 'sub-logs'].forEach(id => {
+        document.getElementById(id).classList.add('hidden');
+      });
+    }
+    function switchTab(idx, el) {
+      hideAllScreens();
+      document.getElementById('tab-' + idx).classList.remove('hidden');
+      document.querySelectorAll('.tab-item').forEach(t => t.classList.remove('active'));
+      el.classList.add('active');
+    }
+    function openSubView(id) {
+      hideAllScreens();
+      document.getElementById(id).classList.remove('hidden');
+    }
+    function backToSettings() {
+      hideAllScreens();
+      document.getElementById('tab-3').classList.remove('hidden');
+    }
+    function setTheme(theme) {
+      document.documentElement.setAttribute('data-theme', theme);
+      document.getElementById('btnDark').classList.toggle('active', theme === 'dark');
+      document.getElementById('btnLight').classList.toggle('active', theme === 'light');
+    }
+    function openSheet() { document.getElementById('routeSheet').classList.add('open'); }
+    function closeSheet() { document.getElementById('routeSheet').classList.remove('open'); }
+    function openModal(id) { document.getElementById(id).classList.add('open'); }
+    function closeModal(id) { document.getElementById(id).classList.remove('open'); }
+    function selectRoute(label, cls) {
+      const pill = document.getElementById('routePill');
+      pill.className = 'route-pill ' + cls;
+      document.getElementById('routePillText').textContent = label;
+      closeSheet();
+    }
+  </script>
+</body>
+</html>

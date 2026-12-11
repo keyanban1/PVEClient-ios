@@ -4,11 +4,17 @@ import SwiftUI
 struct PVEClientApp: App {
     @StateObject private var appState = AppState()
     @Environment(\.scenePhase) private var scenePhase
+    @AppStorage("app_appearance") private var appearanceRaw: String = AppAppearance.system.rawValue
+
+    private var preferredScheme: ColorScheme? {
+        (AppAppearance(rawValue: appearanceRaw) ?? .system).colorScheme
+    }
 
     var body: some Scene {
         WindowGroup {
             RootTabView()
                 .environmentObject(appState)
+                .preferredColorScheme(preferredScheme)
                 .task {
                     await appState.bootstrap()
                 }
@@ -45,18 +51,11 @@ struct RootTabView: View {
                 }
                 .tag(2)
 
-            TailscaleView()
+            SettingsHubView()
                 .tabItem {
-                    Label("Tailscale", systemImage: "network.badge.shield.half.filled")
+                    Label("设置", systemImage: "gearshape.fill")
                 }
-                .badge(appState.tsStatus.isRunning ? "ON" : nil)
                 .tag(3)
-
-            SettingsAndLogsHubView()
-                .tabItem {
-                    Label("设置与日志", systemImage: "gearshape.2.fill")
-                }
-                .tag(4)
         }
     }
 }

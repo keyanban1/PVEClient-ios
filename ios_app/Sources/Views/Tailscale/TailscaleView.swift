@@ -8,199 +8,258 @@ struct TailscaleView: View {
     @State private var showLogoutConfirm = false
     @State private var copiedBanner: String?
 
-    private var statusColor: Color {
-        if appState.tsStatus.isRunning { return .green }
-        if appState.tsStatus.needsLogin { return .orange }
-        if appState.tsStatus.started { return .blue }
-        return .secondary
+    var body: some View {
+        ScrollView {
+            LazyVStack(spacing: 14) {
+                heroCard
+                configCard
+                peersCard
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+            .padding(.bottom, 24)
+        }
+        .background(AppTheme.canvas.ignoresSafeArea())
+        .navigationTitle("Tailscale")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    Task { await appState.refreshTailscaleStatus() }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+            }
+        }
+        .confirmationDialog("确认注销并重置内置节点？", isPresented: $showLogoutConfirm, titleVisibility: .visible) {
+            Button("确认注销", role: .destructive) {
+                Task {
+                    busy = true
+                    await appState.logoutTailscale()
+                    busy = false
+                }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("将清除本地 Tailscale 密钥与设备状态，下次连接需重新登录。")
+        }
+        .alert("提示", isPresented: Binding(get: { copiedBanner != nil }, set: { if !$0 { copiedBanner = nil } })) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text(copiedBanner ?? "")
+        }
     }
 
-    var body: some View {
-        NavigationStack {
-            List {
-                Section("内置节点状态 (tsnet)") {
-                    HStack(spacing: 14) {
-                        ZStack {
-                            Circle()
-                                .fill(statusColor.opacity(0.16))
-                                .frame(width: 44, height: 44)
-                            Image(systemName: "network.badge.shield.half.filled")
-                                .font(.title3)
-                                .foregroundStyle(statusColor)
-                        }
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("状态：\(appState.tsStatus.backendState)")
-                                .font(.headline)
-                            if appState.tsStatus.isRunning {
-                                Text("\(appState.tsStatus.selfDnsName.isEmpty ? appState.tsStatus.selfHostname : appState.tsStatus.selfDnsName)")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                if !appState.tsStatus.selfIps.isEmpty {
-                                    Text(appState.tsStatus.selfIps.joined(separator: ", "))
-                                        .font(.caption.monospaced())
-                                        .foregroundStyle(.secondary)
-                                }
-                            } else {
-                                Text("无需安装官方 Tailscale App，进程内直连 Tailnet")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                    }
+    private var heroCard: some View {
+        let ts = appState.tsStatus
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("EMBEDDED TSNET NODE")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(.white.opacity(0.7))
+                    .tracking(0.8)
+                Spacer()
+                Text("● \(ts.backendState)")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(ts.isRunning ? Color(red: 0.53, green: 0.94, blue: 0.67) : .white)
+                    .padding(.horizontal, 10)
                     .padding(.vertical, 4)
+                    .background((ts.isRunning ? Color.green : Color.white).opacity(0.2), in: Capsule())
+            }
 
-                    if !appState.tsStatus.lastError.isEmpty {
-                        Text(appState.tsStatus.lastError)
-                            .font(.caption)
-                            .foregroundStyle(.red)
-                    }
+            if ts.isRunning {
+                Text(ts.selfIps.first ?? "已连接")
+                    .font(.title2.bold().monospaced())
+                    .foregroundStyle(.white)
+                Text("\(ts.selfDnsName.isEmpty ? ts.selfHostname : ts.selfDnsName) · 无需官方 Tailscale App")
+                    .font(.caption)
+                    .foregroundStyle(.white.opacity(0.8))
+            } else {
+                Text("内置 Tailscale 节点")
+                    .font(.title3.bold())
+                    .foregroundStyle(.white)
+                Text("不依赖系统 VPN 和官方 App，在进程内直接打通 Tailnet 隧道。")
+                    .font(.caption)
+                    .foregroundStyle(.white.opacity(0.8))
+            }
 
-                    if !appState.tsStatus.authUrl.isEmpty {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Label("需要完成 Tailscale 网页授权登录", systemImage: "safari.fill")
-                                .font(.subheadline.bold())
-                                .foregroundStyle(.orange)
-                            HStack {
-                                Button("打开 Safari 登录") {
-                                    if let url = URL(string: appState.tsStatus.authUrl) {
-                                        openURL(url)
-                                    }
-                                }
-                                .buttonStyle(.borderedProminent)
-                                .controlSize(.small)
+            if !ts.lastError.isEmpty {
+                Text(ts.lastError)
+                    .font(.caption)
+                    .foregroundStyle(Color(red: 1.0, green: 0.72, blue: 0.72))
+            }
 
-                                Button("复制链接") {
-                                    UIPasteboard.general.string = appState.tsStatus.authUrl
-                                    copiedBanner = "已复制授权链接"
-                                }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
-                            }
+            if !ts.authUrl.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Label("需要完成网页授权登录", systemImage: "safari.fill")
+                        .font(.caption.bold())
+                        .foregroundStyle(.yellow)
+                    HStack(spacing: 8) {
+                        Button("打开 Safari 授权") {
+                            if let url = URL(string: ts.authUrl) { openURL(url) }
                         }
-                        .padding(.vertical, 4)
-                    }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
 
-                    HStack(spacing: 12) {
-                        if !appState.tsStatus.started {
-                            Button {
-                                Task {
-                                    busy = true
-                                    await appState.startTailscale()
-                                    busy = false
-                                }
-                            } label: {
-                                Label("启动内置节点", systemImage: "play.fill")
-                                    .frame(maxWidth: .infinity)
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .disabled(busy || !appState.bridgeReady)
-                        } else {
-                            Button {
-                                Task {
-                                    busy = true
-                                    await appState.stopTailscale()
-                                    busy = false
-                                }
-                            } label: {
-                                Label("停止节点", systemImage: "stop.fill")
-                                    .frame(maxWidth: .infinity)
-                            }
-                            .buttonStyle(.bordered)
-                            .disabled(busy)
-                        }
-
-                        Button(role: .destructive) {
-                            showLogoutConfirm = true
-                        } label: {
-                            Label("注销重置", systemImage: "rectangle.portrait.and.arrow.right")
+                        Button("复制链接") {
+                            UIPasteboard.general.string = ts.authUrl
+                            copiedBanner = "已复制授权链接"
                         }
                         .buttonStyle(.bordered)
-                        .disabled(busy)
-                    }
-                    .padding(.vertical, 4)
-                }
-
-                Section("接入配置") {
-                    TextField("本机节点名 (如 pveclient-ios)", text: $appState.tsHostname)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    SecureField("Auth Key（可选，留空走网页登录）", text: $appState.tsAuthKey)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    TextField("自定义 Headscale URL（可选）", text: $appState.tsControlUrl)
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    Toggle("启动 App 时自动连接 Tailscale", isOn: $appState.tsAutoStart)
-                        .onChange(of: appState.tsAutoStart) { _ in
-                            appState.saveTailscaleSettings()
-                        }
-                }
-
-                Section("Tailnet 设备列表 (\(appState.tsStatus.peers.count))") {
-                    if appState.tsStatus.peers.isEmpty {
-                        Text("连接 Tailnet 后将自动发现所有设备，方便一键填入 PVE 地址")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    } else {
-                        ForEach(appState.tsStatus.peers) { peer in
-                            HStack {
-                                Circle()
-                                    .fill(peer.online ? Color.green : Color.secondary)
-                                    .frame(width: 9, height: 9)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(peer.hostName)
-                                        .font(.body.weight(.medium))
-                                    Text(peer.ips.joined(separator: ", "))
-                                        .font(.caption.monospaced())
-                                        .foregroundStyle(.secondary)
-                                    if !peer.dnsName.isEmpty {
-                                        Text(peer.dnsName)
-                                            .font(.caption2)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                }
-                                Spacer()
-                                Button {
-                                    UIPasteboard.general.string = peer.suggestedPveUrl
-                                    copiedBanner = "已复制 \(peer.suggestedPveUrl)"
-                                } label: {
-                                    Image(systemName: "doc.on.doc")
-                                }
-                                .buttonStyle(.borderless)
-                            }
-                        }
+                        .tint(.white)
+                        .controlSize(.small)
                     }
                 }
+                .padding(10)
+                .background(Color.black.opacity(0.25), in: RoundedRectangle(cornerRadius: 12))
             }
-            .listStyle(.insetGrouped)
-            .navigationTitle("Tailscale")
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+
+            HStack(spacing: 10) {
+                if !ts.started {
                     Button {
-                        Task { await appState.refreshTailscaleStatus() }
+                        Task {
+                            busy = true
+                            await appState.startTailscale()
+                            busy = false
+                        }
                     } label: {
-                        Image(systemName: "arrow.clockwise")
+                        Label(busy ? "正在启动…" : "启动内置节点", systemImage: "play.fill")
+                            .font(.subheadline.weight(.bold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 6)
                     }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.green)
+                    .disabled(busy || !appState.bridgeReady)
+                } else {
+                    Button {
+                        Task {
+                            busy = true
+                            await appState.stopTailscale()
+                            busy = false
+                        }
+                    } label: {
+                        Label("停止节点", systemImage: "stop.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 6)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(.white)
+                    .disabled(busy)
+                }
+
+                Button(role: .destructive) {
+                    showLogoutConfirm = true
+                } label: {
+                    Text("注销重置")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.vertical, 6)
+                        .padding(.horizontal, 6)
+                }
+                .buttonStyle(.bordered)
+                .tint(.red)
+                .disabled(busy)
+            }
+        }
+        .padding(18)
+        .background(AppTheme.tailscaleGradient, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .stroke(Color.white.opacity(0.14), lineWidth: 1)
+        )
+        .shadow(color: Color.black.opacity(0.22), radius: 14, y: 8)
+    }
+
+    private var configCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("节点与控制服务器配置")
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(.secondary)
+
+            styledField("本机节点名", text: $appState.tsHostname, placeholder: "pveclient-ios")
+            styledSecureField("Auth Key（留空走网页登录）", text: $appState.tsAuthKey, placeholder: "tskey-auth-...")
+            styledField("Headscale URL（可选）", text: $appState.tsControlUrl, placeholder: "留空使用官方 Tailscale")
+
+            Toggle("启动 App 时自动连接 Tailscale", isOn: $appState.tsAutoStart)
+                .font(.subheadline)
+                .onChange(of: appState.tsAutoStart) { _ in
+                    appState.saveTailscaleSettings()
+                }
+        }
+        .pveCard()
+    }
+
+    private var peersCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Tailnet 设备列表 (\(appState.tsStatus.peers.count))")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+            }
+
+            if appState.tsStatus.peers.isEmpty {
+                Text("连接 Tailnet 后自动列出你的设备，点击右侧按钮可一键复制 :8006 地址。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 8)
+            } else {
+                ForEach(Array(appState.tsStatus.peers.enumerated()), id: \.element.id) { idx, peer in
+                    if idx > 0 { Divider() }
+                    HStack(spacing: 10) {
+                        Circle()
+                            .fill(peer.online ? Color.green : Color.secondary.opacity(0.5))
+                            .frame(width: 9, height: 9)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(peer.hostName)
+                                .font(.subheadline.weight(.semibold))
+                            Text("\(peer.ips.joined(separator: ", ")) · \(peer.os)")
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("复制 :8006") {
+                            UIPasteboard.general.string = peer.suggestedPveUrl
+                            copiedBanner = "已复制 \(peer.suggestedPveUrl)"
+                        }
+                        .font(.caption2.weight(.semibold))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(AppTheme.cardElevated, in: Capsule())
+                    }
+                    .padding(.vertical, 3)
                 }
             }
-            .confirmationDialog("确认注销并重置内置节点？", isPresented: $showLogoutConfirm, titleVisibility: .visible) {
-                Button("确认注销", role: .destructive) {
-                    Task {
-                        busy = true
-                        await appState.logoutTailscale()
-                        busy = false
-                    }
-                }
-                Button("取消", role: .cancel) {}
-            } message: {
-                Text("将清除本地 Tailscale 密钥与设备状态，下次连接需重新登录。")
-            }
-            .alert("提示", isPresented: Binding(get: { copiedBanner != nil }, set: { if !$0 { copiedBanner = nil } })) {
-                Button("好", role: .cancel) {}
-            } message: {
-                Text(copiedBanner ?? "")
-            }
+        }
+        .pveCard()
+    }
+
+    private func styledField(_ title: String, text: Binding<String>, placeholder: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            TextField(placeholder, text: text)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .background(AppTheme.cardElevated, in: RoundedRectangle(cornerRadius: 11))
+        }
+    }
+
+    private func styledSecureField(_ title: String, text: Binding<String>, placeholder: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            SecureField(placeholder, text: text)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .background(AppTheme.cardElevated, in: RoundedRectangle(cornerRadius: 11))
         }
     }
 }

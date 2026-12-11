@@ -120,6 +120,91 @@ final class PveAPIClient {
         return raw as? String ?? ""
     }
 
+    // MARK: - Create & Delete VM
+
+    func fetchNextVmid() async throws -> Int {
+        let raw = try await perform(method: "GET", path: "/cluster/nextid", form: nil)
+        return Self.asInt(raw)
+    }
+
+    func fetchNodeIsos(node: String, storages: [PveStorage]) async -> [String] {
+        let isoStorages = storages.filter { $0.node == node && $0.active && $0.content.contains("iso") }
+        var results: [String] = []
+        for st in isoStorages {
+            if let arr = try? await getArray("/nodes/\(node)/storage/\(st.storage)/content?content=iso") {
+                for item in arr {
+                    if let volid = item["volid"] as? String, !volid.isEmpty {
+                        results.append(volid)
+                    }
+                }
+            }
+        }
+        return results.sorted()
+    }
+
+    func fetchNodeBridges(node: String) async -> [String] {
+        guard let arr = try? await getArray("/nodes/\(node)/network?type=bridge") else {
+            return ["vmbr0"]
+        }
+        let bridges = arr.compactMap { $0["iface"] as? String }.filter { !$0.isEmpty }.sorted()
+        return bridges.isEmpty ? ["vmbr0"] : bridges
+    }
+
+    func createQemuVm(
+        node: String,
+        vmid: Int,
+        name: String,
+        cores: Int,
+        memoryMB: Int,
+        osType: String,
+        diskStorage: String,
+        diskSizeGB: Int,
+        isoVolid: String?,
+        bridge: String,
+        startAfterCreate: Bool
+    ) async throws -> String {
+        var form: [String: String] = [
+            "vmid": "\(vmid)",
+            "name": name,
+            "cores": "\(max(1, cores))",
+            "sockets": "1",
+            "memory": "\(max(256, memoryMB))",
+            "ostype": osType,
+            "scsihw": "virtio-scsi-single",
+            "scsi0": "\(diskStorage):\(max(4, diskSizeGB))",
+            "net0": "virtio,bridge=\(bridge)",
+            "onboot": "0"
+        ]
+        if let isoVolid, !isoVolid.isEmpty {
+            form["ide2"] = "\(isoVolid),media=cdrom"
+        } else {
+            form["ide2"] = "none,media=cdrom"
+        }
+        if startAfterCreate {
+            form["start"] = "1"
+        }
+        AppLogger.shared.info("pve", "Creating QEMU VM \(vmid) (\(name)) on \(node) cpu=\(cores) mem=\(memoryMB)MB disk=\(diskStorage):\(diskSizeGB)G")
+        let raw = try await postFormRaw("/nodes/\(node)/qemu", form: form)
+        return raw as? String ?? ""
+    }
+
+    func deleteGuest(
+        node: String,
+        type: PveGuestType,
+        vmid: Int,
+        purge: Bool,
+        destroyUnreferencedDisks: Bool
+    ) async throws -> String {
+        let query = "purge=\(purge ? 1 : 0)&destroy-unreferenced-disks=\(destroyUnreferencedDisks ? 1 : 0)"
+        AppLogger.shared.warn("pve", "Deleting \(type.rawValue)/\(vmid) on \(node) (\(query))")
+        let raw = try await perform(
+            method: "DELETE",
+            path: "/nodes/\(node)/\(type.rawValue)/\(vmid)?\(query)",
+            form: nil
+        )
+        return raw as? String ?? ""
+    }
+
     // MARK: - Consoles (noVNC & xterm.js)
 
     func createVncProxy(node: String, type: PveGuestType, vmid: Int) async throws -> PveConsoleTicket {

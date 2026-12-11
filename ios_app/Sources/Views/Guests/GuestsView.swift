@@ -5,6 +5,8 @@ struct GuestsView: View {
     @State private var searchText = ""
     @State private var typeFilter = "all"
     @State private var onlyRunning = false
+    @State private var showCreateVm = false
+    @State private var createdTask: (node: String, upid: String, title: String)?
 
     private var filteredGuests: [PveGuest] {
         let all = appState.snapshot?.guests ?? []
@@ -24,34 +26,43 @@ struct GuestsView: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                Section {
-                    Picker("类型", selection: $typeFilter) {
-                        Text("全部").tag("all")
-                        Text("VM (QEMU)").tag("qemu")
-                        Text("容器 (LXC)").tag("lxc")
+            ScrollView {
+                LazyVStack(spacing: 12) {
+                    // Horizontal filter chips
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            filterChip("全部", selected: typeFilter == "all") { typeFilter = "all" }
+                            filterChip("QEMU VM", selected: typeFilter == "qemu") { typeFilter = "qemu" }
+                            filterChip("LXC 容器", selected: typeFilter == "lxc") { typeFilter = "lxc" }
+                            filterChip("仅运行中", selected: onlyRunning) { onlyRunning.toggle() }
+                        }
+                        .padding(.horizontal, 16)
                     }
-                    .pickerStyle(.segmented)
 
-                    Toggle("仅显示运行中", isOn: $onlyRunning)
-                }
-
-                Section("实例列表 (\(filteredGuests.count))") {
                     if filteredGuests.isEmpty {
-                        Text("暂无匹配的虚拟机或容器")
-                            .foregroundStyle(.secondary)
+                        VStack(spacing: 10) {
+                            Image(systemName: "desktopcomputer.trianglebadge.exclamationmark")
+                                .font(.largeTitle)
+                                .foregroundStyle(.secondary)
+                            Text("暂无匹配的虚拟机或容器")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 48)
                     } else {
-                        ForEach(filteredGuests) { guest in
-                            NavigationLink {
-                                GuestDetailView(guest: guest)
-                            } label: {
-                                guestRow(guest)
+                        VStack(spacing: 10) {
+                            ForEach(filteredGuests) { guest in
+                                guestCard(guest)
                             }
                         }
+                        .padding(.horizontal, 16)
                     }
                 }
+                .padding(.top, 6)
+                .padding(.bottom, 24)
             }
-            .listStyle(.insetGrouped)
+            .background(AppTheme.canvas.ignoresSafeArea())
             .searchable(text: $searchText, prompt: "搜索名称、VMID 或节点")
             .navigationTitle("VM & 容器")
             .toolbar {
@@ -59,10 +70,31 @@ struct GuestsView: View {
                     HStack(spacing: 8) {
                         RoutePillButton()
                         Button {
-                            Task { await appState.refreshCluster() }
+                            showCreateVm = true
                         } label: {
-                            Image(systemName: "arrow.clockwise")
+                            Image(systemName: "plus.circle.fill")
+                                .font(.title3)
                         }
+                        .disabled((appState.snapshot?.nodes.filter(\.isOnline).isEmpty ?? true))
+                    }
+                }
+            }
+            .sheet(isPresented: $showCreateVm) {
+                CreateVmView { node, upid, title in
+                    createdTask = (node, upid, title)
+                }
+                .environmentObject(appState)
+            }
+            .sheet(isPresented: Binding(get: { createdTask != nil }, set: { if !$0 { createdTask = nil } })) {
+                if let t = createdTask {
+                    NavigationStack {
+                        TaskLogView(node: t.node, upid: t.upid, title: t.title)
+                            .environmentObject(appState)
+                            .toolbar {
+                                ToolbarItem(placement: .topBarTrailing) {
+                                    Button("完成") { createdTask = nil }
+                                }
+                            }
                     }
                 }
             }
@@ -72,43 +104,115 @@ struct GuestsView: View {
         }
     }
 
-    private func guestRow(_ g: PveGuest) -> some View {
-        HStack(spacing: 12) {
-            ZStack {
-                Circle()
-                    .fill(statusColor(g).opacity(0.16))
-                    .frame(width: 38, height: 38)
-                Image(systemName: g.type == .qemu ? "desktopcomputer" : "shippingbox.fill")
-                    .font(.subheadline)
-                    .foregroundStyle(statusColor(g))
-            }
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text("\(g.vmid)")
-                        .font(.caption.monospacedDigit())
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color(.tertiarySystemFill), in: Capsule())
-                    Text(g.name)
-                        .font(.body.weight(.semibold))
-                        .lineLimit(1)
-                }
-                Text(
-                    g.isRunning
-                    ? "\(g.type.label) · \(g.node) · CPU \(Formatters.percent(g.cpu)) · 内存 \(Formatters.bytes(g.mem))"
-                    : "\(g.type.label) · \(g.node) · \(g.status)"
+    private func filterChip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(selected ? .white : .secondary)
+                .padding(.horizontal, 13)
+                .padding(.vertical, 7)
+                .background(
+                    selected ? Color.accentColor : AppTheme.card,
+                    in: Capsule()
                 )
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .overlay(
+                    Capsule().stroke(selected ? Color.clear : AppTheme.border, lineWidth: 1)
+                )
+        }
+    }
+
+    private func guestCard(_ g: PveGuest) -> some View {
+        let accent = statusColor(g)
+        return HStack(spacing: 12) {
+            RoundedRectangle(cornerRadius: 3)
+                .fill(accent)
+                .frame(width: 4)
+                .padding(.vertical, 4)
+
+            VStack(alignment: .leading, spacing: 8) {
+                NavigationLink {
+                    GuestDetailView(guest: g)
+                } label: {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 8) {
+                            Text("\(g.vmid)")
+                                .font(.caption.monospacedDigit().weight(.bold))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3)
+                                .background(AppTheme.cardElevated, in: RoundedRectangle(cornerRadius: 7))
+
+                            Text(g.name)
+                                .font(.subheadline.weight(.bold))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+
+                            Spacer()
+
+                            Text(g.type.label)
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(g.type == .qemu ? .blue : .teal)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background((g.type == .qemu ? Color.blue : Color.teal).opacity(0.15), in: Capsule())
+
+                            Image(systemName: "chevron.right")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+
+                        HStack(spacing: 12) {
+                            Label(g.node, systemImage: "server.rack")
+                            if g.isRunning {
+                                Label("CPU \(Formatters.percent(g.cpu))", systemImage: "cpu")
+                                Label(Formatters.bytes(g.mem), systemImage: "memorychip")
+                            } else {
+                                Text(g.status.uppercased())
+                            }
+                        }
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                if g.isRunning {
+                    HStack(spacing: 8) {
+                        if g.type == .qemu {
+                            NavigationLink {
+                                NoVncConsoleView(title: g.name, node: g.node, guestType: g.type, vmid: g.vmid)
+                            } label: {
+                                Label("noVNC", systemImage: "display")
+                                    .font(.caption2.weight(.semibold))
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(Color.accentColor.opacity(0.15), in: RoundedRectangle(cornerRadius: 8))
+                            }
+                        }
+                        NavigationLink {
+                            XtermConsoleView(title: "\(g.name) (\(g.vmid))", node: g.node, guestType: g.type, vmid: g.vmid)
+                        } label: {
+                            Label(g.type == .lxc ? "Shell 终端" : "串口终端", systemImage: "terminal.fill")
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(Color.teal.opacity(0.15), in: RoundedRectangle(cornerRadius: 8))
+                                .foregroundStyle(.teal)
+                        }
+                        Spacer()
+                    }
+                }
             }
         }
-        .padding(.vertical, 2)
+        .pveCard(padding: 13, cornerRadius: 18)
     }
 
     private func statusColor(_ g: PveGuest) -> Color {
         if g.isRunning { return .green }
         if g.isPaused { return .orange }
-        return .secondary
+        return .secondary.opacity(0.45)
     }
 }
 
@@ -116,6 +220,7 @@ struct GuestsView: View {
 
 struct GuestDetailView: View {
     @EnvironmentObject var appState: AppState
+    @Environment(\.dismiss) private var dismiss
     let guest: PveGuest
 
     @State private var timeframe = "hour"
@@ -126,101 +231,124 @@ struct GuestDetailView: View {
     @State private var launchedTask: (node: String, upid: String, title: String)?
     @State private var errorAlert: String?
 
+    // Safe Delete VM state
+    @State private var showDeleteSheet = false
+    @State private var deleteConfirmInput = ""
+    @State private var deletePurge = true
+    @State private var deleteDestroyDisks = true
+    @State private var deleting = false
+
     private var currentGuest: PveGuest {
         appState.snapshot?.guests.first(where: { $0.id == guest.id }) ?? guest
     }
 
     var body: some View {
         let g = currentGuest
-        List {
-            Section("运行状态") {
-                HStack {
-                    Label(g.status.uppercased(), systemImage: "circle.fill")
-                        .font(.caption.bold())
-                        .foregroundStyle(g.isRunning ? .green : (g.isPaused ? .orange : .secondary))
-                    Spacer()
-                    Text("\(g.type.label) · \(g.node)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    if g.uptime > 0 {
-                        Text("· \(Formatters.uptime(g.uptime))")
-                            .font(.caption)
+        ScrollView {
+            VStack(spacing: 14) {
+                // Status + Circular Gauges
+                VStack(spacing: 14) {
+                    HStack {
+                        Label(g.status.uppercased(), systemImage: "circle.fill")
+                            .font(.caption.bold())
+                            .foregroundStyle(g.isRunning ? .green : (g.isPaused ? .orange : .secondary))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background((g.isRunning ? Color.green : Color.secondary).opacity(0.15), in: Capsule())
+                        Text("\(g.type.label) · \(g.node)")
+                            .font(.caption.weight(.semibold))
                             .foregroundStyle(.secondary)
-                    }
-                }
-                MetricProgressView(label: "CPU (\(g.cpus) vCPU)", valueText: Formatters.percent(g.cpu), ratio: g.cpu)
-                MetricProgressView(label: "内存", valueText: "\(Formatters.bytes(g.mem)) / \(Formatters.bytes(g.maxMem))", ratio: g.memRatio)
-                LabeledContent("网络 入 / 出", value: "\(Formatters.bytes(g.netIn)) / \(Formatters.bytes(g.netOut))")
-                LabeledContent("磁盘配额", value: Formatters.bytes(g.maxDisk))
-            }
-
-            Section("远程控制台") {
-                if g.type == .qemu {
-                    NavigationLink {
-                        NoVncConsoleView(title: g.name, node: g.node, guestType: g.type, vmid: g.vmid)
-                    } label: {
-                        Label("noVNC 图形桌面", systemImage: "display")
-                    }
-                    .disabled(!g.isRunning)
-                }
-
-                NavigationLink {
-                    XtermConsoleView(title: "\(g.name) (\(g.vmid))", node: g.node, guestType: g.type, vmid: g.vmid)
-                } label: {
-                    Label(g.type == .lxc ? "打开 LXC Shell 终端" : "打开串口终端 (xterm)", systemImage: "terminal.fill")
-                }
-                .disabled(!g.isRunning)
-            }
-
-            Section("电源控制") {
-                Button {
-                    Task { await runPower("start", label: "开机") }
-                } label: {
-                    Label("开机 (Start)", systemImage: "play.fill")
-                }
-                .disabled(actionBusy || g.isRunning)
-
-                Button {
-                    confirmAction = ("shutdown", "优雅关机")
-                } label: {
-                    Label("优雅关机 (Shutdown)", systemImage: "power")
-                }
-                .disabled(actionBusy || !g.isRunning)
-
-                Button {
-                    confirmAction = ("reboot", "重启")
-                } label: {
-                    Label("重启 (Reboot)", systemImage: "arrow.triangle.2.circlepath")
-                }
-                .disabled(actionBusy || !g.isRunning)
-
-                if g.type == .qemu {
-                    if g.isPaused {
-                        Button {
-                            Task { await runPower("resume", label: "恢复") }
-                        } label: {
-                            Label("恢复运行 (Resume)", systemImage: "play.circle")
+                        Spacer()
+                        if g.uptime > 0 {
+                            Text("运行 \(Formatters.uptime(g.uptime))")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
                         }
-                        .disabled(actionBusy)
-                    } else {
-                        Button {
-                            confirmAction = ("suspend", "挂起")
-                        } label: {
-                            Label("挂起 (Suspend)", systemImage: "pause.circle")
+                    }
+
+                    HStack(spacing: 10) {
+                        RingGaugeCard(title: "CPU", subtitle: "\(g.cpus) vCPU", ratio: g.cpu, tint: .blue)
+                        RingGaugeCard(title: "内存", subtitle: Formatters.bytes(g.mem), ratio: g.memRatio, tint: .teal)
+                        RingGaugeCard(title: "配额", subtitle: Formatters.bytes(g.maxDisk), ratio: g.maxDisk > 0 ? Double(g.disk) / Double(g.maxDisk) : 0, tint: .purple)
+                    }
+
+                    HStack {
+                        Label("入 \(Formatters.bytes(g.netIn))", systemImage: "arrow.down.circle")
+                        Spacer()
+                        Label("出 \(Formatters.bytes(g.netOut))", systemImage: "arrow.up.circle")
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .pveCard(padding: 12, cornerRadius: 14)
+                }
+
+                // Remote Consoles
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("远程控制台")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(.secondary)
+                    HStack(spacing: 10) {
+                        if g.type == .qemu {
+                            NavigationLink {
+                                NoVncConsoleView(title: g.name, node: g.node, guestType: g.type, vmid: g.vmid)
+                            } label: {
+                                Label("noVNC 桌面", systemImage: "display")
+                                    .font(.subheadline.weight(.semibold))
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 6)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(!g.isRunning)
                         }
-                        .disabled(actionBusy || !g.isRunning)
+                        NavigationLink {
+                            XtermConsoleView(title: "\(g.name) (\(g.vmid))", node: g.node, guestType: g.type, vmid: g.vmid)
+                        } label: {
+                            Label(g.type == .lxc ? "打开 Shell" : "串口终端", systemImage: "terminal.fill")
+                                .font(.subheadline.weight(.semibold))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 6)
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(!g.isRunning)
                     }
                 }
+                .pveCard()
 
-                Button(role: .destructive) {
-                    confirmAction = ("stop", "强制断电")
-                } label: {
-                    Label("强制断电 (Force Stop)", systemImage: "bolt.slash.fill")
+                // Power Control Grid
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("电源控制")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(.secondary)
+
+                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+                        powerBtn("开机", icon: "play.fill", tint: .green, disabled: actionBusy || g.isRunning) {
+                            Task { await runPower("start", label: "开机") }
+                        }
+                        powerBtn("优雅关机", icon: "power", tint: .orange, disabled: actionBusy || !g.isRunning) {
+                            confirmAction = ("shutdown", "优雅关机")
+                        }
+                        powerBtn("重启", icon: "arrow.triangle.2.circlepath", tint: .blue, disabled: actionBusy || !g.isRunning) {
+                            confirmAction = ("reboot", "重启")
+                        }
+                        if g.type == .qemu {
+                            if g.isPaused {
+                                powerBtn("恢复运行", icon: "play.circle", tint: .teal, disabled: actionBusy) {
+                                    Task { await runPower("resume", label: "恢复") }
+                                }
+                            } else {
+                                powerBtn("挂起", icon: "pause.circle", tint: .purple, disabled: actionBusy || !g.isRunning) {
+                                    confirmAction = ("suspend", "挂起")
+                                }
+                            }
+                        }
+                        powerBtn("强制断电", icon: "bolt.slash.fill", tint: .red, disabled: actionBusy || g.isStopped) {
+                            confirmAction = ("stop", "强制断电")
+                        }
+                    }
                 }
-                .disabled(actionBusy || g.isStopped)
-            }
+                .pveCard()
 
-            Section {
+                // RRD Chart
                 RrdChartCard(
                     title: "历史监控图表",
                     points: rrdPoints,
@@ -229,9 +357,43 @@ struct GuestDetailView: View {
                 ) {
                     Task { await loadRrd() }
                 }
+                .pveCard()
+
+                // Danger Zone: Delete VM / Container
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("危险操作")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(.red)
+                    Text(
+                        g.isStopped
+                        ? "删除后将永久销毁此\(g.type == .qemu ? "虚拟机" : "容器")配置与所选磁盘，无法恢复。"
+                        : "当前实例正在运行，请先执行「关机」或「强制断电」后再删除。"
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                    Button(role: .destructive) {
+                        deleteConfirmInput = ""
+                        showDeleteSheet = true
+                    } label: {
+                        Label("删除此\(g.type == .qemu ? "虚拟机 (VM)" : "容器 (LXC)")", systemImage: "trash.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 6)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.red)
+                    .disabled(!g.isStopped || actionBusy || deleting)
+                }
+                .pveCard()
+                .overlay(
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .stroke(Color.red.opacity(0.28), lineWidth: 1)
+                )
             }
+            .padding(16)
         }
-        .listStyle(.insetGrouped)
+        .background(AppTheme.canvas.ignoresSafeArea())
         .navigationTitle("\(g.vmid) · \(g.name)")
         .navigationBarTitleDisplayMode(.inline)
         .task { await loadRrd() }
@@ -264,11 +426,79 @@ struct GuestDetailView: View {
                 }
             }
         }
+        .sheet(isPresented: $showDeleteSheet) {
+            NavigationStack {
+                Form {
+                    Section {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Label("永久删除 \(g.type.label) \(g.vmid) · \(g.name)", systemImage: "exclamationmark.triangle.fill")
+                                .font(.headline)
+                                .foregroundStyle(.red)
+                            Text("此操作不可撤销。请输入 VMID「\(g.vmid)」以解锁删除按钮。")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.vertical, 4)
+                    }
+
+                    Section("删除选项") {
+                        Toggle("清除关联任务/备份配置 (purge)", isOn: $deletePurge)
+                        Toggle("销毁未引用磁盘", isOn: $deleteDestroyDisks)
+                    }
+
+                    Section("安全确认") {
+                        TextField("请输入 \(g.vmid) 确认删除", text: $deleteConfirmInput)
+                            .keyboardType(.numberPad)
+                    }
+
+                    Section {
+                        Button(role: .destructive) {
+                            Task { await performDelete(g) }
+                        } label: {
+                            HStack {
+                                Spacer()
+                                if deleting {
+                                    ProgressView()
+                                } else {
+                                    Text("确认永久删除 \(g.vmid)")
+                                        .bold()
+                                }
+                                Spacer()
+                            }
+                        }
+                        .disabled(deleting || deleteConfirmInput.trimmingCharacters(in: .whitespaces) != "\(g.vmid)")
+                    }
+                }
+                .navigationTitle("删除确认")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("取消") { showDeleteSheet = false }
+                    }
+                }
+            }
+            .presentationDetents([.medium, .large])
+        }
         .alert("操作失败", isPresented: Binding(get: { errorAlert != nil }, set: { if !$0 { errorAlert = nil } })) {
             Button("好", role: .cancel) {}
         } message: {
             Text(errorAlert ?? "")
         }
+    }
+
+    private func powerBtn(_ title: String, icon: String, tint: Color, disabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: icon)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(disabled ? .secondary : tint)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 10)
+                .background(
+                    (disabled ? AppTheme.cardElevated : tint.opacity(0.14)),
+                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                )
+        }
+        .disabled(disabled)
     }
 
     private func loadRrd() async {
@@ -303,6 +533,27 @@ struct GuestDetailView: View {
             await appState.refreshCluster()
         } catch {
             errorAlert = error.localizedDescription
+        }
+    }
+
+    private func performDelete(_ g: PveGuest) async {
+        deleting = true
+        defer { deleting = false }
+        do {
+            _ = try await appState.pveAPI.deleteGuest(
+                node: g.node,
+                type: g.type,
+                vmid: g.vmid,
+                purge: deletePurge,
+                destroyUnreferencedDisks: deleteDestroyDisks
+            )
+            showDeleteSheet = false
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            await appState.refreshCluster()
+            dismiss()
+        } catch {
+            showDeleteSheet = false
+            errorAlert = "删除失败：\(error.localizedDescription)"
         }
     }
 }

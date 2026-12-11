@@ -60,6 +60,11 @@ jobs:
         run: |
           APP_PATH="build/Build/Products/Release-iphoneos/PVEClient.app"
           test -d "$APP_PATH"
+          # Verify LaunchScreen & Local Networking keys survived XcodeGen/xcodebuild
+          plutil -p "$APP_PATH/Info.plist"
+          plutil -p "$APP_PATH/Info.plist" | grep -q "UILaunchStoryboardName"
+          plutil -p "$APP_PATH/Info.plist" | grep -q "NSAllowsLocalNetworking"
+          plutil -p "$APP_PATH/Info.plist" | grep -q "NSLocalNetworkUsageDescription"
           rm -rf dist PVEClient-ios-unsigned.ipa
           mkdir -p dist/Payload
           cp -R "$APP_PATH" dist/Payload/PVEClient.app

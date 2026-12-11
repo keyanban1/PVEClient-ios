@@ -6,22 +6,25 @@ struct StorageTasksView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                Picker("视图", selection: $segment) {
-                    Text("存储池").tag(0)
-                    Text("任务日志").tag(1)
-                }
-                .pickerStyle(.segmented)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
+            ScrollView {
+                LazyVStack(spacing: 12) {
+                    Picker("视图", selection: $segment) {
+                        Text("存储池").tag(0)
+                        Text("任务日志").tag(1)
+                    }
+                    .pickerStyle(.segmented)
+                    .padding(.horizontal, 16)
 
-                if segment == 0 {
-                    storageList
-                } else {
-                    taskList
+                    if segment == 0 {
+                        storageCards
+                    } else {
+                        taskCards
+                    }
                 }
+                .padding(.top, 8)
+                .padding(.bottom, 24)
             }
-            .background(Color(.systemGroupedBackground))
+            .background(AppTheme.canvas.ignoresSafeArea())
             .navigationTitle("存储 & 任务")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -35,80 +38,96 @@ struct StorageTasksView: View {
                     }
                 }
             }
+            .refreshable { await appState.refreshCluster() }
         }
     }
 
-    private var storageList: some View {
+    private var storageCards: some View {
         let storages = appState.snapshot?.storages ?? []
-        return List {
+        return Group {
             if storages.isEmpty {
                 Text("暂无存储池数据")
                     .foregroundStyle(.secondary)
+                    .padding(.vertical, 40)
             } else {
-                ForEach(storages) { st in
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Circle()
-                                .fill(st.active ? Color.green : Color.secondary)
-                                .frame(width: 8, height: 8)
-                            Text(st.storage)
-                                .font(.headline)
-                            Spacer()
-                            Text("\(st.node) · \(st.type)")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                VStack(spacing: 10) {
+                    ForEach(storages) { st in
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack {
+                                Circle()
+                                    .fill(st.active ? Color.green : Color.secondary)
+                                    .frame(width: 8, height: 8)
+                                Text(st.storage)
+                                    .font(.headline)
+                                Spacer()
+                                Text("\(st.type) · \(st.node)")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(AppTheme.cardElevated, in: Capsule())
+                            }
+                            CapsuleMetricBar(
+                                label: "已用 \(Formatters.percent(st.usageRatio))",
+                                valueText: "\(Formatters.bytes(st.used)) / \(Formatters.bytes(st.total))",
+                                ratio: st.usageRatio,
+                                tint: .purple
+                            )
+                            if !st.content.isEmpty {
+                                Text("内容类型：\(st.content)")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
                         }
-                        MetricProgressView(
-                            label: "容量占用 (\(Formatters.percent(st.usageRatio)))",
-                            valueText: "\(Formatters.bytes(st.used)) / \(Formatters.bytes(st.total))",
-                            ratio: st.usageRatio
-                        )
-                        if !st.content.isEmpty {
-                            Text("内容: \(st.content)")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
+                        .pveCard()
                     }
-                    .padding(.vertical, 4)
                 }
+                .padding(.horizontal, 16)
             }
         }
-        .listStyle(.insetGrouped)
-        .refreshable { await appState.refreshCluster() }
     }
 
-    private var taskList: some View {
+    private var taskCards: some View {
         let tasks = appState.snapshot?.tasks ?? []
-        return List {
+        return Group {
             if tasks.isEmpty {
                 Text("暂无近期任务")
                     .foregroundStyle(.secondary)
+                    .padding(.vertical, 40)
             } else {
-                ForEach(tasks) { task in
-                    NavigationLink {
-                        TaskLogView(node: task.node, upid: task.upid, title: "\(task.type) · \(task.node)")
-                    } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: task.isRunning ? "arrow.triangle.2.circlepath.circle.fill" : (task.isSuccess ? "checkmark.circle.fill" : "xmark.circle.fill"))
-                                .foregroundStyle(task.isRunning ? .blue : (task.isSuccess ? .green : .red))
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(task.targetId.isEmpty ? task.type : "\(task.type) (\(task.targetId))")
-                                    .font(.subheadline.weight(.semibold))
-                                Text("\(task.node) · \(task.user) · \(Formatters.timestamp(task.startTime))")
-                                    .font(.caption)
+                VStack(spacing: 8) {
+                    ForEach(tasks) { task in
+                        NavigationLink {
+                            TaskLogView(node: task.node, upid: task.upid, title: "\(task.type) · \(task.node)")
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: task.isRunning ? "arrow.triangle.2.circlepath.circle.fill" : (task.isSuccess ? "checkmark.circle.fill" : "xmark.circle.fill"))
+                                    .font(.title3)
+                                    .foregroundStyle(task.isRunning ? .blue : (task.isSuccess ? .green : .red))
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(task.targetId.isEmpty ? task.type : "\(task.type) (\(task.targetId))")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(.primary)
+                                    Text("\(task.node) · \(task.user) · \(Formatters.timestamp(task.startTime))")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Text(task.isRunning ? "运行中" : task.status)
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(task.isRunning ? .blue : (task.isSuccess ? .green : .red))
+                                Image(systemName: "chevron.right")
+                                    .font(.caption2)
                                     .foregroundStyle(.secondary)
                             }
-                            Spacer()
-                            Text(task.isRunning ? "运行中" : task.status)
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(task.isRunning ? .blue : (task.isSuccess ? .green : .red))
+                            .pveCard(padding: 13, cornerRadius: 16)
                         }
+                        .buttonStyle(.plain)
                     }
                 }
+                .padding(.horizontal, 16)
             }
         }
-        .listStyle(.insetGrouped)
-        .refreshable { await appState.refreshCluster() }
     }
 }
 
