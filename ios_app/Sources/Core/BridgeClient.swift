@@ -77,8 +77,8 @@ final class BridgeClient {
 
     // MARK: - Tailscale Controls
 
-    func startTailscale(hostname: String, authKey: String, controlUrl: String) async throws -> TsStatus {
-        AppLogger.shared.info("tailscale", "Requesting tsnet start hostname=\(hostname) controlUrl=\(controlUrl)")
+    func startTailscale(hostname: String, authKey: String, controlUrl: String, acceptRoutes: Bool = true) async throws -> TsStatus {
+        AppLogger.shared.info("tailscale", "Requesting tsnet start hostname=\(hostname) controlUrl=\(controlUrl) acceptRoutes=\(acceptRoutes)")
         return try await requestJSON(
             method: "POST",
             path: "/_bridge/ts/start",
@@ -86,7 +86,8 @@ final class BridgeClient {
                 "hostname": hostname,
                 "authKey": authKey,
                 "controlUrl": controlUrl,
-                "ephemeral": false
+                "ephemeral": false,
+                "acceptRoutes": acceptRoutes
             ]
         )
     }

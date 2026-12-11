@@ -131,3 +131,34 @@ func TestManualRouteLockingAndFingerprintPinning(t *testing.T) {
 		t.Fatalf("expected error when locking unconfigured LAN route")
 	}
 }
+
+func TestLanUrlFallbackOverTailscaleSubnetRouter(t *testing.T) {
+	remoteLanSrv := newFakePVEServer(t)
+	defer remoteLanSrv.Close()
+
+	// Simulate an unreachable direct LAN address (127.0.0.1:1), while tsDialer
+	// routes it to the real server (simulating a Tailscale subnet router).
+	tsDialer := &mockTSDialer{
+		running: true,
+		dialFn: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, network, remoteLanSrv.Listener.Addr().String())
+		},
+	}
+
+	r := NewRouter(tsDialer)
+	if err := r.Configure(TargetConfig{
+		ServerID:         "pve-subnet",
+		LanURL:           "https://127.0.0.1:1", // unreachable directly
+		TailscaleURL:     "",                    // intentionally omitted
+		RouteMode:        RouteAuto,
+		AllowInsecureTLS: true,
+	}); err != nil {
+		t.Fatalf("configure: %v", err)
+	}
+
+	st := r.Probe(context.Background())
+	if st.ActiveRoute != RouteTailscale {
+		t.Fatalf("expected LanURL to fall back over Tailscale subnet router, got %s (probes=%+v)", st.ActiveRoute, st.Probes)
+	}
+}

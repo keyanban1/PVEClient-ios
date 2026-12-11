@@ -114,9 +114,12 @@ private struct RouteSelectionSheet: View {
                         routeRow(
                             mode: .tailscale,
                             title: "Tailscale 内置节点 (tsnet)",
-                            subtitle: probeSubtitle(profile.tailscaleUrl, appState.routeState.probes["tailscale"]),
+                            subtitle: probeSubtitle(
+                                profile.tailscaleUrl.isEmpty ? "\(profile.lanUrl) (经子网路由)" : profile.tailscaleUrl,
+                                appState.routeState.probes["tailscale"]
+                            ),
                             icon: "network.badge.shield.half.filled",
-                            enabled: !profile.tailscaleUrl.isEmpty
+                            enabled: !profile.tailscaleUrl.isEmpty || !profile.lanUrl.isEmpty
                         )
                         routeRow(
                             mode: .public,

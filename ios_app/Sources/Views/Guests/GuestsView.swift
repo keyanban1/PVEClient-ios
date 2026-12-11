@@ -282,9 +282,9 @@ struct GuestDetailView: View {
                     .pveCard(padding: 12, cornerRadius: 14)
                 }
 
-                // Remote Consoles
+                // Remote Consoles & Hardware Edit
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("远程控制台")
+                    Text("远程控制台与硬件配置")
                         .font(.subheadline.weight(.bold))
                         .foregroundStyle(.secondary)
                     HStack(spacing: 10) {
@@ -311,6 +311,16 @@ struct GuestDetailView: View {
                         .buttonStyle(.bordered)
                         .disabled(!g.isRunning)
                     }
+
+                    NavigationLink {
+                        EditVmView(guest: g)
+                    } label: {
+                        Label("编辑配置与硬件管理（增删磁盘/网卡/ISO/扩容）", systemImage: "slider.horizontal.3")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 6)
+                    }
+                    .buttonStyle(.bordered)
                 }
                 .pveCard()
 
@@ -396,6 +406,15 @@ struct GuestDetailView: View {
         .background(AppTheme.canvas.ignoresSafeArea())
         .navigationTitle("\(g.vmid) · \(g.name)")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                NavigationLink {
+                    EditVmView(guest: g)
+                } label: {
+                    Image(systemName: "slider.horizontal.3")
+                }
+            }
+        }
         .task { await loadRrd() }
         .refreshable {
             await appState.refreshCluster()

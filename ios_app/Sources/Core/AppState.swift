@@ -15,6 +15,7 @@ final class AppState: ObservableObject {
     @Published var tsHostname: String = UserDefaults.standard.string(forKey: "ts_hostname") ?? "pveclient-ios"
     @Published var tsControlUrl: String = UserDefaults.standard.string(forKey: "ts_control_url") ?? ""
     @Published var tsAutoStart: Bool = UserDefaults.standard.bool(forKey: "ts_auto_start")
+    @Published var tsAcceptRoutes: Bool = (UserDefaults.standard.object(forKey: "ts_accept_routes") as? Bool) ?? true
     @Published var tsAuthKey: String = KeychainStore.load(account: "ts_auth_key") ?? ""
 
     // Servers
@@ -88,6 +89,7 @@ final class AppState: ObservableObject {
         UserDefaults.standard.set(tsHostname, forKey: "ts_hostname")
         UserDefaults.standard.set(tsControlUrl.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "ts_control_url")
         UserDefaults.standard.set(tsAutoStart, forKey: "ts_auto_start")
+        UserDefaults.standard.set(tsAcceptRoutes, forKey: "ts_accept_routes")
         let key = tsAuthKey.trimmingCharacters(in: .whitespacesAndNewlines)
         if key.isEmpty {
             KeychainStore.delete(account: "ts_auth_key")
@@ -102,7 +104,8 @@ final class AppState: ObservableObject {
             tsStatus = try await bridge.startTailscale(
                 hostname: tsHostname,
                 authKey: tsAuthKey.trimmingCharacters(in: .whitespacesAndNewlines),
-                controlUrl: tsControlUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+                controlUrl: tsControlUrl.trimmingCharacters(in: .whitespacesAndNewlines),
+                acceptRoutes: tsAcceptRoutes
             )
             startTailscalePolling()
         } catch {

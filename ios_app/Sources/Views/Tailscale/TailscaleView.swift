@@ -71,9 +71,14 @@ struct TailscaleView: View {
                 Text(ts.selfIps.first ?? "已连接")
                     .font(.title2.bold().monospaced())
                     .foregroundStyle(.white)
-                Text("\(ts.selfDnsName.isEmpty ? ts.selfHostname : ts.selfDnsName) · 无需官方 Tailscale App")
+                Text("\(ts.selfDnsName.isEmpty ? ts.selfHostname : ts.selfDnsName) · 子网路由: \(ts.acceptRoutes ? "已接收" : "未开启")")
                     .font(.caption)
                     .foregroundStyle(.white.opacity(0.8))
+                if !ts.subnetRoutes.isEmpty {
+                    Text("已发现内网网段：\(ts.subnetRoutes.joined(separator: ", "))")
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(Color(red: 0.53, green: 0.94, blue: 0.67))
+                }
             } else {
                 Text("内置 Tailscale 节点")
                     .font(.title3.bold())
@@ -180,6 +185,15 @@ struct TailscaleView: View {
             styledField("本机节点名", text: $appState.tsHostname, placeholder: "pveclient-ios")
             styledSecureField("Auth Key（留空走网页登录）", text: $appState.tsAuthKey, placeholder: "tskey-auth-...")
             styledField("Headscale URL（可选）", text: $appState.tsControlUrl, placeholder: "留空使用官方 Tailscale")
+
+            Toggle("接收已发布的内网子网路由 (--accept-routes)", isOn: $appState.tsAcceptRoutes)
+                .font(.subheadline)
+                .onChange(of: appState.tsAcceptRoutes) { _ in
+                    appState.saveTailscaleSettings()
+                    if appState.tsStatus.started {
+                        Task { await appState.startTailscale() }
+                    }
+                }
 
             Toggle("启动 App 时自动连接 Tailscale", isOn: $appState.tsAutoStart)
                 .font(.subheadline)

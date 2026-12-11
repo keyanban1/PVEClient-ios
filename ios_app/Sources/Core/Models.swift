@@ -132,6 +132,8 @@ struct TsStatus: Codable, Equatable {
     var selfIps: [String] = []
     var tailnetName: String = ""
     var controlUrl: String = ""
+    var acceptRoutes: Bool = true
+    var subnetRoutes: [String] = []
     var peers: [TsPeer] = []
     var lastError: String = ""
 
@@ -139,7 +141,7 @@ struct TsStatus: Codable, Equatable {
     var needsLogin: Bool { started && backendState == "NeedsLogin" }
 
     enum CodingKeys: String, CodingKey {
-        case started, backendState, authUrl, selfHostname, selfDnsName, selfIps, tailnetName, controlUrl, peers, lastError
+        case started, backendState, authUrl, selfHostname, selfDnsName, selfIps, tailnetName, controlUrl, acceptRoutes, subnetRoutes, peers, lastError
     }
 
     init() {}
@@ -154,6 +156,8 @@ struct TsStatus: Codable, Equatable {
         selfIps = try c.decodeIfPresent([String].self, forKey: .selfIps) ?? []
         tailnetName = try c.decodeIfPresent(String.self, forKey: .tailnetName) ?? ""
         controlUrl = try c.decodeIfPresent(String.self, forKey: .controlUrl) ?? ""
+        acceptRoutes = try c.decodeIfPresent(Bool.self, forKey: .acceptRoutes) ?? true
+        subnetRoutes = try c.decodeIfPresent([String].self, forKey: .subnetRoutes) ?? []
         peers = try c.decodeIfPresent([TsPeer].self, forKey: .peers) ?? []
         lastError = try c.decodeIfPresent(String.self, forKey: .lastError) ?? ""
     }

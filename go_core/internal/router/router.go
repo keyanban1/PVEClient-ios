@@ -165,9 +165,16 @@ func (r *Router) Probe(ctx context.Context) RouteState {
 		timeout time.Duration
 	}
 
+	// When TailscaleURL is omitted, fall back to LanURL over tsnet so advertised
+	// Tailscale subnet routes (e.g. 192.168.x.0/24) work automatically when off-LAN.
+	tsProbeURL := cfg.TailscaleURL
+	if tsProbeURL == "" {
+		tsProbeURL = cfg.LanURL
+	}
+
 	candidates := []candidate{
 		{RouteLAN, cfg.LanURL, 1500 * time.Millisecond},
-		{RouteTailscale, cfg.TailscaleURL, 4500 * time.Millisecond},
+		{RouteTailscale, tsProbeURL, 4500 * time.Millisecond},
 		{RoutePublic, cfg.PublicURL, 3500 * time.Millisecond},
 	}
 
@@ -383,7 +390,11 @@ func (r *Router) urlForRouteLocked(kind RouteKind) string {
 	case RouteLAN:
 		return r.config.LanURL
 	case RouteTailscale:
-		return r.config.TailscaleURL
+		if r.config.TailscaleURL != "" {
+			return r.config.TailscaleURL
+		}
+		// Allow dialing LAN subnet IPs through tsnet subnet routers.
+		return r.config.LanURL
 	case RoutePublic:
 		return r.config.PublicURL
 	default:

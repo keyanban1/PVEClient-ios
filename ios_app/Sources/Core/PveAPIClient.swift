@@ -320,6 +320,43 @@ final class PveAPIClient {
         return raw as? String ?? ""
     }
 
+    // MARK: - Edit VM Config & Hardware Management
+
+    func fetchGuestConfig(node: String, type: PveGuestType, vmid: Int) async throws -> [String: Any] {
+        try await getDict("/nodes/\(node)/\(type.rawValue)/\(vmid)/config")
+    }
+
+    func updateGuestConfig(node: String, type: PveGuestType, vmid: Int, params: [String: String]) async throws {
+        AppLogger.shared.info("pve", "Updating \(type.rawValue)/\(vmid) config keys=\(params.keys.sorted().joined(separator: ","))")
+        _ = try await perform(
+            method: "PUT",
+            path: "/nodes/\(node)/\(type.rawValue)/\(vmid)/config",
+            form: params
+        )
+    }
+
+    func deleteGuestHardware(node: String, type: PveGuestType, vmid: Int, keys: [String]) async throws {
+        let joined = keys.joined(separator: ",")
+        AppLogger.shared.warn("pve", "Deleting hardware [\(joined)] from \(type.rawValue)/\(vmid) on \(node)")
+        _ = try await perform(
+            method: "PUT",
+            path: "/nodes/\(node)/\(type.rawValue)/\(vmid)/config",
+            form: ["delete": joined]
+        )
+    }
+
+    func resizeGuestDisk(node: String, type: PveGuestType, vmid: Int, diskKey: String, addGB: Int) async throws {
+        AppLogger.shared.info("pve", "Resizing disk \(diskKey) by +\(addGB)G on \(type.rawValue)/\(vmid)")
+        _ = try await perform(
+            method: "PUT",
+            path: "/nodes/\(node)/\(type.rawValue)/\(vmid)/resize",
+            form: [
+                "disk": diskKey,
+                "size": "+\(max(1, addGB))G"
+            ]
+        )
+    }
+
     // MARK: - Consoles (noVNC & xterm.js)
 
     func createVncProxy(node: String, type: PveGuestType, vmid: Int) async throws -> PveConsoleTicket {
